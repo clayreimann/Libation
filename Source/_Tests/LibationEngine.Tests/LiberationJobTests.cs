@@ -233,4 +233,11 @@ public class LiberationJobTests
 		Assert.AreEqual(ProcessBookResult.LicenseDeniedThrottledRecovered, result);
 		Assert.IsTrue(AccountRequiresReRegistration());
 	}
+
+	[TestMethod]
+	public void a_throttled_pdf_never_counts_toward_recovering_the_account()
+	{
+		Assert.IsFalse(LiberationJob.CountsTowardThrottleRecovery(DownloadPdf.Create(Configuration.Instance)));
+		Assert.IsTrue(LiberationJob.CountsTowardThrottleRecovery(new ThrottledStep { Configuration = Configuration.Instance }));
+	}
 }

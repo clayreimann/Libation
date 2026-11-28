@@ -7,6 +7,7 @@ using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -18,7 +19,7 @@ internal class ServeOptions : OptionsBase
 	[Option("interval", HelpText = "Time between cycles: 1h, 30m, 90s, 3600 (seconds) or hh:mm:ss. Default: SLEEP_TIME environment variable, else 1h.")]
 	public string? Interval { get; set; }
 
-	[Option("reconcile-on-start", HelpText = "Run 'scan' then 'set-status --downloaded' before the first cycle; books whose file is found are marked downloaded, none are demoted. A failure exits with code 3.")]
+	[Option("reconcile-on-start", HelpText = "Run 'scan' then 'set-status --downloaded' before the first cycle; books whose file is found are marked downloaded, none are demoted. A failure exits with code 3, unless every account that failed only needs to sign in again.")]
 	public bool ReconcileOnStart { get; set; }
 
 	[Option("once", HelpText = "Run reconcile (if asked) and one cycle, then exit with its result. SLEEP_TIME=-1 does the same.")]
@@ -177,9 +178,13 @@ internal class ServeOptions : OptionsBase
 			_ => new LiberateOptions { SharedQueue = queue }.ExecuteAsync(),
 			async _ =>
 			{
-				// One account needing a login should not stop the daemon from starting for the others.
-				var rc = await new ScanOptions().ExecuteAsync();
-				return rc is not 0 and not (int)ExitCode.ScanPartlyFailed ? rc : await new SetDownloadStatusOptions { SetDownloaded = true }.ExecuteAsync();
+				var reconcileScan = new ScanOptions();
+				var rc = await reconcileScan.ExecuteAsync();
+				if (!ReconcileMayContinue(rc, reconcileScan.AccountOutcomes))
+					return rc;
+				if (rc != 0)
+					Serilog.Log.Logger.Warning("Reconcile scan could not reach every account because some need to sign in again; starting anyway so they can be signed in from the web UI or API");
+				return await new SetDownloadStatusOptions { SetDownloaded = true }.ExecuteAsync();
 			})
 		{
 			CreateBookJob = asin => new LiberateOptions { SharedQueue = queue }.CreateTargetedJob(queue, asin),
@@ -192,4 +197,13 @@ internal class ServeOptions : OptionsBase
 
 		Environment.ExitCode = await LibationDaemon.RunAsync(options, jobs, queue: queue);
 	}
+
+	/// <summary>
+	/// Whether a reconcile scan that did not fully succeed may still go on to start the daemon. It may when some
+	/// accounts scanned, or when every account that failed only needs to sign in again: exiting then would
+	/// restart-loop the container and take down the web UI and API, the very places the login is fixed from.
+	/// </summary>
+	internal static bool ReconcileMayContinue(int scanRc, IReadOnlyList<AccountScanOutcome>? outcomes)
+		=> scanRc is 0 or (int)ExitCode.ScanPartlyFailed
+			|| (outcomes is { Count: > 0 } && outcomes.Where(o => !o.Succeeded).All(o => o.NeedsLogin));
 }

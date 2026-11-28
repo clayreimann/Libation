@@ -111,13 +111,13 @@ The HTTP API has the same two tools. Both only accept paths under the Books fold
 
 Set `--metrics-file` (or `LIBATION_METRICS_FILE`) to write a Prometheus textfile after every cycle, suitable for node_exporter's textfile collector.
 
-Each account is scanned on its own, so one that needs a new sign-in does not stop the others. When some accounts scan and some don't, the scan exits with code `4`: liberate still runs for the books that were found, but `libation_scan_last_success_timestamp_seconds` only moves when every account scanned. To see which account failed, the file also has per-account gauges labelled `account` (the account's nickname, or its masked login when it has none) and `locale`:
+Each account is scanned on its own, so one that needs a new sign-in does not stop the others. `--reconcile-on-start` also starts the daemon when every account needs a new sign-in, so the web UI and API stay up to sign them in from; any other reconcile failure still exits with code 3. When some accounts scan and some don't, the scan exits with code `4`: liberate still runs for the books that were found, but `libation_scan_last_success_timestamp_seconds` only moves when every account scanned. To see which account failed, the file also has per-account gauges labelled `account` (the account's nickname, or its masked login when it has none) and `locale`:
 
 - `libation_account_scan_success`: `1` if the account's last scan worked, else `0`
 - `libation_account_needs_login`: `1` if it failed because Audible needs the account to sign in again
 - `libation_account_scan_last_run_timestamp_seconds` and `libation_account_scan_last_success_timestamp_seconds`
 
-When Audible refuses a download as throttled on a legacy or non-Widevine registration, `serve` doesn't switch settings or mark the account for a new sign-in over one title. It does that only after 3 different titles on the same account are refused within 24 hours, and any licensed download that works on the account resets the count. The desktop app still recovers on the first refusal, because someone is there to sign in.
+When Audible refuses a download as throttled on a legacy or non-Widevine registration, `serve` doesn't switch settings or mark the account for a new sign-in over one title. It does that only after 3 different titles on the same account are refused within 24 hours, and any licensed download that works on the account resets the count. A refused PDF never counts. The desktop app still recovers on the first refusal, because someone is there to sign in.
 
 ### HTTP API
 
