@@ -22,8 +22,22 @@ public sealed class EventBroadcaster(int capacity = 256)
 		return subscription;
 	}
 
+	/// <summary>Raised synchronously for every published event, before it is fanned out; a throwing handler is ignored.</summary>
+	public event Action<EngineEvent>? Published;
+
 	public void Publish(EngineEvent evt)
 	{
+		if (Published is { } observers)
+			foreach (var observer in observers.GetInvocationList().Cast<Action<EngineEvent>>())
+			{
+				try
+				{
+					observer(evt);
+				}
+				catch (Exception)
+				{
+				}
+			}
 		foreach (var subscription in subscribers.Keys)
 			subscription.Channel.Writer.TryWrite(evt);
 	}

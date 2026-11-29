@@ -54,6 +54,9 @@ public sealed class CycleScheduler
 	/// <summary>Raised after a scan that exits 0.</summary>
 	public Action<ScanSelection?>? OnScanSucceeded { get; set; }
 
+	/// <summary>Raised after the start-up reconcile with its exit code.</summary>
+	public Action<int>? OnReconciled { get; set; }
+
 	/// <summary>Raised after every scan that reported how each account fared, before <see cref="OnScanSucceeded"/>.</summary>
 	public Action<IReadOnlyList<AccountScanOutcome>>? OnAccountsScanned { get; set; }
 
@@ -84,6 +87,7 @@ public sealed class CycleScheduler
 				SetState(DaemonState.Reconciling);
 				var rc = await RunJob("reconcile", jobs.Reconcile, ct);
 				SetState(DaemonState.Idle);
+				OnReconciled?.Invoke(rc);
 				if (rc != 0)
 				{
 					Log.Logger.Error("Reconcile failed with exit code {ExitCode}; stopping", rc);

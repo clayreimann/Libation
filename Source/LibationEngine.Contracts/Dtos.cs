@@ -426,3 +426,18 @@ public sealed record InactiveBookDto(string Asin, string Title, IReadOnlyList<st
 
 /// <summary>State is idle, running, cancelling, completed, cancelled or failed. Total counts the books compared; Scanned is set once the Audible scan has finished. Results is null until completed, and in events.</summary>
 public sealed record InactiveScanDto(string State, int Total, int? Scanned, IReadOnlyList<InactiveBookDto>? Results, string? Error, DateTimeOffset? StartedAt, DateTimeOffset? FinishedAt);
+
+/// <summary>One thing the daemon did, as the status page's activity feed shows it. Kind is daemon, scan, liberate, book, account or queue.</summary>
+public sealed record ActivityEntryDto(long Id, DateTimeOffset At, string Kind, string Level, string Message);
+
+/// <summary>How one account's latest scan went. Account is the nickname, or the masked login.</summary>
+public sealed record AccountScanDto(string Account, string? Locale, bool Succeeded, bool NeedsLogin, DateTimeOffset? LastRun, DateTimeOffset? LastSuccess);
+
+/// <summary>Body of <c>GET /api/activity</c>: when this process started, each account's latest scan, and the activity feed, newest first.</summary>
+public sealed record ActivityDto(DateTimeOffset StartedAt, IReadOnlyList<AccountScanDto> Accounts, IReadOnlyList<ActivityEntryDto> Entries);
+
+/// <summary>One line of the daemon's own log, redacted. Id grows by one per line kept.</summary>
+public sealed record DaemonLogLineDto(long Id, DateTimeOffset At, string Level, string Message);
+
+/// <summary>Body of <c>GET /api/logs</c>: lines oldest first. LastId is the newest line's id, for the next <c>after</c>; Dropped counts lines pushed out of the buffer.</summary>
+public sealed record DaemonLogDto(long LastId, int Dropped, IReadOnlyList<DaemonLogLineDto> Lines);

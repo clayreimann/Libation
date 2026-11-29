@@ -1035,6 +1035,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** When this process started, how each account's latest scan went, and the activity feed newest first: starts, scans, liberate runs, finished books, sign-in problems and queue holds. Kept across restarts. limit defaults to 200, at most 500; kind keeps one of daemon, scan, liberate, book, account or queue. 400 unknown kind. */
+        get: operations["getActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The daemon's log since this process started, at information and above, oldest first, with secrets and URL queries removed. after returns only lines with a larger id, to follow the log; limit keeps the newest, default 500, at most 2000; level is the lowest level kept: info, warning or error. 400 unknown level. */
+        get: operations["getLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -1076,9 +1110,41 @@ export interface components {
             accountName?: null | string;
             libraryScan?: null | boolean;
         };
+        AccountScanDto: {
+            account: string;
+            locale?: null | string;
+            succeeded: boolean;
+            needsLogin: boolean;
+            /** Format: date-time */
+            lastRun?: null | string;
+            /** Format: date-time */
+            lastSuccess?: null | string;
+        };
         AccountSignedIn: {
             accountId: string;
             locale?: null | string;
+            /** Format: date-time */
+            at: string;
+        };
+        ActivityDto: {
+            /** Format: date-time */
+            startedAt: string;
+            accounts: components["schemas"]["AccountScanDto"][];
+            entries: components["schemas"]["ActivityEntryDto"][];
+        };
+        ActivityEntryDto: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            kind: "daemon" | "scan" | "liberate" | "book" | "account" | "queue";
+            /** @enum {string} */
+            level: "info" | "warning" | "error";
+            message: string;
+        };
+        ActivityRecorded: {
+            entry: components["schemas"]["ActivityEntryDto"];
             /** Format: date-time */
             at: string;
         };
@@ -1360,6 +1426,22 @@ export interface components {
             /** Format: date-time */
             at: string;
         };
+        DaemonLogDto: {
+            /** Format: int64 */
+            lastId: number | string;
+            /** Format: int32 */
+            dropped: number | string;
+            lines: components["schemas"]["DaemonLogLineDto"][];
+        };
+        DaemonLogLineDto: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            level: "info" | "warning" | "error";
+            message: string;
+        };
         DecisionRequest: {
             decision?: null | string;
             action?: null | string;
@@ -1421,7 +1503,7 @@ export interface components {
             lastWriteTime: string;
         };
         /** @description One server-sent event on /api/events; the SSE event name is the name of the matching schema. */
-        EngineEvent: components["schemas"]["AccountNeedsLogin"] | components["schemas"]["AccountSignedIn"] | components["schemas"]["BookFinished"] | components["schemas"]["BookLog"] | components["schemas"]["BookProgress"] | components["schemas"]["BookStarted"] | components["schemas"]["BooksRemovedFromAudible"] | components["schemas"]["CycleFinished"] | components["schemas"]["InactiveScanProgress"] | components["schemas"]["LiberateFinished"] | components["schemas"]["LiberateStarted"] | components["schemas"]["LocateScanProgress"] | components["schemas"]["NextRunScheduled"] | components["schemas"]["QualityScanProgress"] | components["schemas"]["QueueChanged"] | components["schemas"]["QueueDispatchPaused"] | components["schemas"]["QueueDispatchResumed"] | components["schemas"]["QueuePaused"] | components["schemas"]["QueueResumed"] | components["schemas"]["QueueWaitEnded"] | components["schemas"]["QueueWaiting"] | components["schemas"]["ScanFinished"] | components["schemas"]["ScanStarted"] | components["schemas"]["StateChanged"];
+        EngineEvent: components["schemas"]["AccountNeedsLogin"] | components["schemas"]["AccountSignedIn"] | components["schemas"]["ActivityRecorded"] | components["schemas"]["BookFinished"] | components["schemas"]["BookLog"] | components["schemas"]["BookProgress"] | components["schemas"]["BookStarted"] | components["schemas"]["BooksRemovedFromAudible"] | components["schemas"]["CycleFinished"] | components["schemas"]["InactiveScanProgress"] | components["schemas"]["LiberateFinished"] | components["schemas"]["LiberateStarted"] | components["schemas"]["LocateScanProgress"] | components["schemas"]["NextRunScheduled"] | components["schemas"]["QualityScanProgress"] | components["schemas"]["QueueChanged"] | components["schemas"]["QueueDispatchPaused"] | components["schemas"]["QueueDispatchResumed"] | components["schemas"]["QueuePaused"] | components["schemas"]["QueueResumed"] | components["schemas"]["QueueWaitEnded"] | components["schemas"]["QueueWaiting"] | components["schemas"]["ScanFinished"] | components["schemas"]["ScanStarted"] | components["schemas"]["StateChanged"];
         ErrorDto: {
             error: string;
             code?: null | string;
@@ -4450,6 +4532,71 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+        };
+    };
+    getActivity: {
+        parameters: {
+            query?: {
+                limit?: number | string;
+                kind?: "daemon" | "scan" | "liberate" | "book" | "account" | "queue";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+        };
+    };
+    getLogs: {
+        parameters: {
+            query?: {
+                after?: number | string;
+                limit?: number | string;
+                level?: "info" | "warning" | "error";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DaemonLogDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -3422,6 +3422,135 @@
         }
       }
     },
+    "/api/activity": {
+      "get": {
+        "tags": [
+          "daemon"
+        ],
+        "summary": "When this process started, how each account's latest scan went, and the activity feed newest first: starts, scans, liberate runs, finished books, sign-in problems and queue holds. Kept across restarts. limit defaults to 200, at most 500; kind keeps one of daemon, scan, liberate, book, account or queue. 400 unknown kind.",
+        "operationId": "getActivity",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "daemon",
+                "scan",
+                "liberate",
+                "book",
+                "account",
+                "queue"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/logs": {
+      "get": {
+        "tags": [
+          "daemon"
+        ],
+        "summary": "The daemon's log since this process started, at information and above, oldest first, with secrets and URL queries removed. after returns only lines with a larger id, to follow the log; limit keeps the newest, default 500, at most 2000; level is the lowest level kept: info, warning or error. 400 unknown level.",
+        "operationId": "getLogs",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "pattern": "^-?(?:0|[1-9]\\d*)$",
+              "type": [
+                "integer",
+                "string"
+              ],
+              "format": "int32"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "info",
+                "warning",
+                "error"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DaemonLogDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events": {
       "get": {
         "tags": [
@@ -3530,6 +3659,45 @@
           }
         }
       },
+      "AccountScanDto": {
+        "required": [
+          "account",
+          "succeeded",
+          "needsLogin"
+        ],
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "locale": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "succeeded": {
+            "type": "boolean"
+          },
+          "needsLogin": {
+            "type": "boolean"
+          },
+          "lastRun": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "lastSuccess": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "AccountSignedIn": {
         "required": [
           "accountId",
@@ -3545,6 +3713,94 @@
               "null",
               "string"
             ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ActivityDto": {
+        "required": [
+          "startedAt",
+          "accounts",
+          "entries"
+        ],
+        "type": "object",
+        "properties": {
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountScanDto"
+            }
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityEntryDto"
+            }
+          }
+        }
+      },
+      "ActivityEntryDto": {
+        "required": [
+          "id",
+          "at",
+          "kind",
+          "level",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "enum": [
+              "daemon",
+              "scan",
+              "liberate",
+              "book",
+              "account",
+              "queue"
+            ],
+            "type": "string"
+          },
+          "level": {
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "ActivityRecorded": {
+        "required": [
+          "entry",
+          "at"
+        ],
+        "type": "object",
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/ActivityEntryDto"
           },
           "at": {
             "type": "string",
@@ -4794,6 +5050,72 @@
           }
         }
       },
+      "DaemonLogDto": {
+        "required": [
+          "lastId",
+          "dropped",
+          "lines"
+        ],
+        "type": "object",
+        "properties": {
+          "lastId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "dropped": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DaemonLogLineDto"
+            }
+          }
+        }
+      },
+      "DaemonLogLineDto": {
+        "required": [
+          "id",
+          "at",
+          "level",
+          "message"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "level": {
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
       "DecisionRequest": {
         "type": "object",
         "properties": {
@@ -5076,6 +5398,9 @@
           },
           {
             "$ref": "#/components/schemas/AccountSignedIn"
+          },
+          {
+            "$ref": "#/components/schemas/ActivityRecorded"
           },
           {
             "$ref": "#/components/schemas/BookFinished"

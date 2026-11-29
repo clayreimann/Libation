@@ -128,6 +128,9 @@ public static class ApiEndpoints
 		["BookmarkDto.Type"] = ["Clip", "Note", "Bookmark", "LastHeard"],
 		["CancelJobDto.Outcome"] = ["removed", "cancelling"],
 		["AccountDto.AuthState"] = [AuthStates.SignedIn, AuthStates.NeedsLogin],
+		["ActivityEntryDto.Kind"] = ActivityKinds.All,
+		["ActivityEntryDto.Level"] = Names<JobLogLevel>(),
+		["DaemonLogLineDto.Level"] = Names<JobLogLevel>(),
 		["AccountDto.Credentials"] = [CredentialKinds.Modern, CredentialKinds.Legacy, CredentialKinds.None]
 	};
 
@@ -143,6 +146,8 @@ public static class ApiEndpoints
 
 	private static readonly Dictionary<string, string[]> QueryEnums = new()
 	{
+		["kind"] = ActivityKinds.All,
+		["level"] = Names<JobLogLevel>(),
 		["sort"] = Enum.GetNames<LibrarySortKey>().Select(n => char.ToLowerInvariant(n[0]) + n[1..]).ToArray(),
 		["dir"] = ["asc", "desc"],
 		["size"] = ["small", "large"]
@@ -165,8 +170,10 @@ public static class ApiEndpoints
 			await next();
 		});
 
-	public static void Map(WebApplication app, DaemonOptions options, CycleState state, CycleScheduler scheduler, IEngineData data, LiberationQueue queue, Func<string, LiberationJob?>? createBookJob = null, AccountAuthMonitor? authMonitor = null, LoginSessions? logins = null, Func<string, LiberationJob?>? createUploadJob = null, Func<string, ConvertJobResult>? createConvertJob = null, Func<string, bool, LiberationJob?>? createProgressJob = null)
+	public static void Map(WebApplication app, DaemonOptions options, CycleState state, CycleScheduler scheduler, IEngineData data, LiberationQueue queue, Func<string, LiberationJob?>? createBookJob = null, AccountAuthMonitor? authMonitor = null, LoginSessions? logins = null, Func<string, LiberationJob?>? createUploadJob = null, Func<string, ConvertJobResult>? createConvertJob = null, Func<string, bool, LiberationJob?>? createProgressJob = null, ActivityLog? activity = null, DaemonLogBuffer? logs = null)
 	{
+		activity ??= new ActivityLog();
+		logs ??= new DaemonLogBuffer();
 		logins ??= new LoginSessions(new AudibleLoginBackend());
 		IReadOnlyList<AccountDto> Accounts()
 			=> data.GetAccounts()
@@ -1281,6 +1288,31 @@ public static class ApiEndpoints
 			.WithName("getJobLog").WithTags("queue")
 			.Produces<JobLogDto>(StatusCodes.Status200OK)
 			.Produces<ErrorDto>(StatusCodes.Status404NotFound);
+
+		api.MapGet("/activity", (int? limit, string? kind) =>
+		{
+			if (kind is not null && !ActivityKinds.All.Contains(kind))
+				return Error($"kind must be one of {string.Join(", ", ActivityKinds.All)}.", StatusCodes.Status400BadRequest);
+			var entries = activity.Snapshot(Math.Clamp(limit ?? 200, 1, ActivityLog.MaxEntries), kind).Select(ActivityMapper.ToDto).ToList();
+			var accounts = scheduler.AccountScans.OrderBy(a => a.Account, StringComparer.OrdinalIgnoreCase).ThenBy(a => a.Locale).Select(ActivityMapper.ToDto).ToList();
+			return Results.Json(new ActivityDto(activity.StartedAt, accounts, entries));
+		}).WithSummary($"When this process started, how each account's latest scan went, and the activity feed newest first: starts, scans, liberate runs, finished books, sign-in problems and queue holds. Kept across restarts. limit defaults to 200, at most {ActivityLog.MaxEntries}; kind keeps one of daemon, scan, liberate, book, account or queue. 400 unknown kind.")
+			.WithName("getActivity").WithTags("daemon")
+			.Produces<ActivityDto>(StatusCodes.Status200OK)
+			.Produces<ErrorDto>(StatusCodes.Status400BadRequest);
+
+		api.MapGet("/logs", (long? after, int? limit, string? level) =>
+		{
+			JobLogLevel? minimum = level is null ? JobLogLevel.Info
+				: Enum.GetValues<JobLogLevel>().Select(l => (JobLogLevel?)l).FirstOrDefault(l => QueueMapper.Name(l!.Value) == level.Trim().ToLowerInvariant());
+			if (minimum is null)
+				return Error("level must be one of info, warning, error.", StatusCodes.Status400BadRequest);
+			var lines = logs.Snapshot(Math.Max(0, after ?? 0), Math.Clamp(limit ?? 500, 1, DaemonLogBuffer.MaxLines), minimum.Value);
+			return Results.Json(new DaemonLogDto(logs.LastId, logs.Dropped, lines.Select(ActivityMapper.ToDto).ToList()));
+		}).WithSummary($"The daemon's log since this process started, at information and above, oldest first, with secrets and URL queries removed. after returns only lines with a larger id, to follow the log; limit keeps the newest, default 500, at most {DaemonLogBuffer.MaxLines}; level is the lowest level kept: info, warning or error. 400 unknown level.")
+			.WithName("getLogs").WithTags("daemon")
+			.Produces<DaemonLogDto>(StatusCodes.Status200OK)
+			.Produces<ErrorDto>(StatusCodes.Status400BadRequest);
 
 		api.MapGet("/events", async (HttpContext context) =>
 		{
