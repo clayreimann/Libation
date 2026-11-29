@@ -124,6 +124,10 @@ internal class ServeOptions : OptionsBase
 		if (!TryInitializeSetup(ephemeralSettings: readonlyDir is not null))
 			return;
 
+		// From here on the web UI's log view sees what the log file does.
+		var logs = new DaemonLogBuffer();
+		using var logInstall = logs.Install();
+
 		if (readonlyDir is not null)
 			Serilog.Log.Logger.Information("Read-only config from {ReadonlyDir}; writable LibationFiles at {LibationFiles}", readonlyDir, filesDir);
 
@@ -195,7 +199,7 @@ internal class ServeOptions : OptionsBase
 			TakeScanOutcomes = () => Interlocked.Exchange(ref lastScan, null)
 		};
 
-		Environment.ExitCode = await LibationDaemon.RunAsync(options, jobs, queue: queue);
+		Environment.ExitCode = await LibationDaemon.RunAsync(options, jobs, queue: queue, logs: logs);
 	}
 
 	/// <summary>

@@ -94,6 +94,7 @@ export function Sidebar({ route, stats, qf, search, onApplyFilter, onNavigate }:
           {active > 0 && <span className="side-badge">{active}</span>}
           {queue.stats.errors > 0 && <span className="side-badge bad" title={`${queue.stats.errors} failed`}>!</span>}
         </>)}
+        {pageLink("status", "Status", "pulse")}
         {pageLink("accounts", "Accounts", "account", needLogin > 0 ? <span className="side-badge bad" title={`${needLogin} need sign-in`}>!</span> : undefined)}
         {pageLink("settings", "Settings", "gear")}
         <div className="side-status" title={connected ? "Live updates connected" : "Live updates disconnected"}>

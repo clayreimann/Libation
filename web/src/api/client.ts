@@ -1,6 +1,6 @@
 import type { SortState } from "../sort";
 import { runChunked, type BulkSummary, type ChunkOptions } from "../bulk";
-import type { Account, AudioFile, Chapter, AccountPatch, AbsLibrary, AbsTest, AbsTestRequest, AsinList, BulkResult, Book, BookDetail, CancelJob, DecisionRequest, FinishedJob, JobLog, LibraryPage, LoginStart, Bookmark, BookProgress, ProgressPush, InactiveScan, RemoveFromAudible, LoginStartRequest, MoveTo, QualityApply, QualityScan, QueueJob, RatingRequest, SeriesGroup, QuickFilters, Queue, LocateScan, Settings, SettingsPatch, Stats, Status, TemplatePreview, TemplatePreviewRequest } from "./types";
+import type { Activity, ActivityKind, DaemonLog, LogLevel, Account, AudioFile, Chapter, AccountPatch, AbsLibrary, AbsTest, AbsTestRequest, AsinList, BulkResult, Book, BookDetail, CancelJob, DecisionRequest, FinishedJob, JobLog, LibraryPage, LoginStart, Bookmark, BookProgress, ProgressPush, InactiveScan, RemoveFromAudible, LoginStartRequest, MoveTo, QualityApply, QualityScan, QueueJob, RatingRequest, SeriesGroup, QuickFilters, Queue, LocateScan, Settings, SettingsPatch, Stats, Status, TemplatePreview, TemplatePreviewRequest } from "./types";
 
 export interface ApiErrorDetail {
   code?: string | null;
@@ -51,6 +51,19 @@ const book = (asin: string) => `/api/library/${encodeURIComponent(asin)}`;
 
 export const api = {
   status: (signal?: AbortSignal) => request<Status>("GET", "/api/status", undefined, signal),
+  activity: (params: { limit?: number; kind?: ActivityKind } = {}, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    if (params.limit) qs.set("limit", String(params.limit));
+    if (params.kind) qs.set("kind", params.kind);
+    return request<Activity>("GET", `/api/activity${qs.size ? `?${qs}` : ""}`, undefined, signal);
+  },
+  logs: (params: { after?: number; limit?: number; level?: LogLevel } = {}, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    if (params.after) qs.set("after", String(params.after));
+    if (params.limit) qs.set("limit", String(params.limit));
+    if (params.level) qs.set("level", params.level);
+    return request<DaemonLog>("GET", `/api/logs${qs.size ? `?${qs}` : ""}`, undefined, signal);
+  },
   accounts: (signal?: AbortSignal) => request<Account[]>("GET", "/api/accounts", undefined, signal),
   patchAccount: (id: string, body: AccountPatch, locale?: string) => request<Account>("PATCH", account(id, locale), body),
   deleteAccount: (id: string, locale?: string) => request<Account>("DELETE", account(id, locale)),

@@ -32,3 +32,6 @@ public sealed record LocateScanProgress(LocateScanDto Scan) : EngineEvent;
 public sealed record QualityScanProgress(QualityScanDto Scan) : EngineEvent;
 public sealed record InactiveScanProgress(InactiveScanDto Scan) : EngineEvent;
 public sealed record BooksRemovedFromAudible(IReadOnlyList<string> Asins) : EngineEvent;
+
+/// <summary>A new entry in the activity feed of <c>GET /api/activity</c>.</summary>
+public sealed record ActivityRecorded(ActivityEntryDto Entry) : EngineEvent;

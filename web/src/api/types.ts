@@ -58,7 +58,7 @@ export type AuthState = Account["authState"];
 const eventNames = [
   "StateChanged", "ScanStarted", "ScanFinished", "LiberateStarted", "LiberateFinished", "CycleFinished",
   "NextRunScheduled", "BookStarted", "BookProgress", "BookFinished", "QueueChanged", "QueuePaused", "QueueResumed",
-  "QueueWaiting", "QueueWaitEnded", "QueueDispatchPaused", "QueueDispatchResumed", "BookLog", "LocateScanProgress", "QualityScanProgress", "InactiveScanProgress", "BooksRemovedFromAudible", "AccountNeedsLogin",
+  "QueueWaiting", "QueueWaitEnded", "QueueDispatchPaused", "QueueDispatchResumed", "BookLog", "LocateScanProgress", "QualityScanProgress", "InactiveScanProgress", "BooksRemovedFromAudible", "AccountNeedsLogin", "ActivityRecorded",
 ] as const satisfies readonly (keyof S)[];
 
 type EventName = (typeof eventNames)[number];
@@ -78,3 +78,10 @@ export type ProgressPushRequest = Fix<S["ProgressPushRequest"]>;
 export type InactiveScan = Fix<S["InactiveScanDto"]>;
 export type InactiveBook = Fix<S["InactiveBookDto"]>;
 export type RemoveFromAudible = Fix<S["RemoveFromAudibleDto"]>;
+export type Activity = Fix<S["ActivityDto"]>;
+export type ActivityEntry = Fix<S["ActivityEntryDto"]>;
+export type AccountScan = Fix<S["AccountScanDto"]>;
+export type DaemonLog = Fix<S["DaemonLogDto"]>;
+export type DaemonLogLine = Fix<S["DaemonLogLineDto"]>;
+export type ActivityKind = ActivityEntry["kind"];
+export type LogLevel = DaemonLogLine["level"];

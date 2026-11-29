@@ -13,7 +13,7 @@ public static partial class LogRedactor
 	[GeneratedRegex(@"\b(bearer|basic)\s+[A-Za-z0-9._~+/=\-]+", RegexOptions.IgnoreCase)]
 	private static partial Regex Scheme();
 
-	[GeneratedRegex(@"\b(access[_-]?token|refresh[_-]?token|adp[_-]?token|api[_-]?key|apikey|token|password|passwd|secret|authorization|cookie|private[_-]?key)\b(\s*[=:]\s*)(?:(?:bearer|basic)\s+)?[^\s,;&""']+", RegexOptions.IgnoreCase)]
+	[GeneratedRegex(@"\b(access[_-]?token|refresh[_-]?token|adp[_-]?token|api[_-]?key|apikey|token|password|passwd|secret|authorization|cookie|private[_-]?key)\b(\s*[=:]\s*)(?:(?:bearer|basic)\s+)?(?:""[^""]*""|'[^']*'|[^\s,;&""']+)", RegexOptions.IgnoreCase)]
 	private static partial Regex Named();
 
 	public static string Redact(string text)

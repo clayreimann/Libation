@@ -14,13 +14,13 @@ export const scopes = [
 ] as const;
 
 export type Scope = (typeof scopes)[number]["id"];
-export type Page = "library" | "queue" | "accounts" | "settings";
+export type Page = "library" | "queue" | "status" | "accounts" | "settings";
 export interface Route {
   page: Page;
   scope: Scope;
 }
 
-const pages: readonly Page[] = ["library", "queue", "accounts", "settings"];
+const pages: readonly Page[] = ["library", "queue", "status", "accounts", "settings"];
 
 export function parseRoute(hash: string): Route {
   const [first, second] = hash.replace(/^#\/?/, "").split("/");

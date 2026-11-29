@@ -7,6 +7,7 @@ import { LibraryPage } from "./components/LibraryPage";
 import { NeedsLoginBanner } from "./components/NeedsLoginBanner";
 import { QueuePage } from "./components/QueuePage";
 import { SettingsPage } from "./components/SettingsPage";
+import { StatusPage } from "./components/StatusPage";
 import { Sidebar } from "./components/Sidebar";
 import { useLive } from "./live";
 import { readPref, writePref } from "./prefs";
@@ -14,6 +15,8 @@ import { parseRoute, routeHref, type Route } from "./route";
 import { useQuickFilters } from "./useQuickFilters";
 
 const SIDEBAR_KEY = "libation.sidebar";
+
+const pageTitles: Record<Route["page"], string> = { library: "Library", queue: "Queue", status: "Status", accounts: "Accounts", settings: "Settings" };
 
 export function App() {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.hash));
@@ -82,10 +85,11 @@ export function App() {
               <button className="icon-btn show-narrow" onClick={() => setDrawer(true)} aria-label="Show sidebar">
                 <Icon name="menu" />
               </button>
-              <h1>{route.page === "queue" ? "Queue" : route.page === "accounts" ? "Accounts" : "Settings"}</h1>
+              <h1>{pageTitles[route.page]}</h1>
             </header>
             <div className="page-body">
               {route.page === "queue" && <QueuePage onSearch={searchAll} />}
+              {route.page === "status" && <StatusPage />}
               {route.page === "accounts" && <AccountsPage />}
               {route.page === "settings" && <SettingsPage />}
             </div>
@@ -104,6 +108,10 @@ export function App() {
             {active === 0 && queue.stats.errors > 0 && <span className="tab-badge bad">!</span>}
           </span>
           <span>Queue</span>
+        </a>
+        <a href={routeHref({ page: "status" })} className={route.page === "status" ? "current" : ""}>
+          <Icon name="pulse" size={22} />
+          <span>Status</span>
         </a>
         <a href={routeHref({ page: "accounts" })} className={route.page === "accounts" ? "current" : ""}>
           <span className="tab-icon">

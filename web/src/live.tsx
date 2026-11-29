@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import { eventTypes, type InactiveScan, type LocateScan, type QualityScan, type Status } from "./api/types";
+import { eventTypes, type ActivityEntry, type InactiveScan, type LocateScan, type QualityScan, type Status } from "./api/types";
 import {
   applyQueueEvent,
   applySnapshot,
@@ -23,6 +23,7 @@ interface Live {
   refreshStatus: () => void;
   setStatus: (s: Status) => void;
   onBookEvent: (fn: () => void) => () => void;
+  onActivity: (fn: (entry: ActivityEntry) => void) => () => void;
 }
 
 const Ctx = createContext<Live | null>(null);
@@ -49,6 +50,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const [accountEvents, setAccountEvents] = useState(0);
   const [queue, dispatch] = useReducer(reduce, emptyQueue);
   const bookListeners = useRef(new Set<() => void>());
+  const activityListeners = useRef(new Set<(entry: ActivityEntry) => void>());
 
   const refreshStatus = useCallback(() => {
     api.status().then(
@@ -96,6 +98,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         }
         if (evt.type === "QualityScanProgress") setQualityScan((cur) => ({ ...evt.scan, results: evt.scan.results ?? (evt.scan.state === "running" ? null : cur?.results) }));
         if (evt.type === "InactiveScanProgress") setInactiveScan((cur) => ({ ...evt.scan, results: evt.scan.results ?? (evt.scan.state === "running" ? null : cur?.results) }));
+        if (evt.type === "ActivityRecorded") activityListeners.current.forEach((fn) => fn(evt.entry));
         if (evt.type === "BooksRemovedFromAudible") bookListeners.current.forEach((fn) => fn());
         if (evt.type === "BookFinished" || evt.type === "CycleFinished") bookListeners.current.forEach((fn) => fn());
       });
@@ -111,9 +114,14 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     return () => void bookListeners.current.delete(fn);
   }, []);
 
+  const onActivity = useCallback((fn: (entry: ActivityEntry) => void) => {
+    activityListeners.current.add(fn);
+    return () => void activityListeners.current.delete(fn);
+  }, []);
+
   const value = useMemo(
-    () => ({ connected, status, statusError, queue, locateScan, qualityScan, inactiveScan, accountEvents, refreshStatus, setStatus, onBookEvent }),
-    [connected, status, statusError, queue, locateScan, qualityScan, inactiveScan, accountEvents, refreshStatus, onBookEvent],
+    () => ({ connected, status, statusError, queue, locateScan, qualityScan, inactiveScan, accountEvents, refreshStatus, setStatus, onBookEvent, onActivity }),
+    [connected, status, statusError, queue, locateScan, qualityScan, inactiveScan, accountEvents, refreshStatus, onBookEvent, onActivity],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
