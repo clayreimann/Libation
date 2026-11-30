@@ -3,6 +3,7 @@ using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -195,6 +196,8 @@ public class NetworkFileStream : Stream, IUpdatable
             var tlsRetryCount = 0;
             while (WritePosition < ContentLength && !IsCancelled)
 			{
+				// diag: temporary instrumentation
+				Serilog.Log.Information("NetworkFileStream diag: loop iteration start {WritePosition} {ContentLength}", WritePosition, ContentLength);
 				try
 				{
 					await DownloadToFile(blockResponse);
@@ -204,6 +207,8 @@ public class NetworkFileStream : Stream, IUpdatable
 							&& WritePosition != startPosition
 							&& WritePosition < ContentLength && !IsCancelled)
 				{
+					// diag: temporary instrumentation
+					Serilog.Log.Information("NetworkFileStream diag: ResponseEnded branch taken at {WritePosition}", WritePosition);
 					Serilog.Log.Logger.Debug($"The download connection ended before the file completed downloading all 0x{ContentLength:X10} bytes");
 
 					//the download made *some* progress since the last attempt.
@@ -221,6 +226,8 @@ public class NetworkFileStream : Stream, IUpdatable
                             && WritePosition < ContentLength && !IsCancelled
 							&& ++tlsRetryCount <= MAX_TLS_RETRIES)
                 {
+                    // diag: temporary instrumentation
+                    Serilog.Log.Information("NetworkFileStream diag: TLS branch taken at {WritePosition}", WritePosition);
                     Serilog.Log.Logger.Warning($"TLS decryption failure at position 0x{WritePosition:X10}. Reconnecting and resuming download.");
 
                     _writeFile.Position = startPosition = WritePosition;
@@ -258,7 +265,22 @@ public class NetworkFileStream : Stream, IUpdatable
 
         request.Headers.Add("Range", $"bytes={WritePosition}-");
 
+        // diag: temporary instrumentation
+        var diagSw = System.Diagnostics.Stopwatch.StartNew();
         var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, _cancellationSource.Token);
+        diagSw.Stop();
+
+        // diag: temporary instrumentation
+        try
+        {
+            var diagHeaders = response.Headers.Concat(response.Content.Headers)
+                .Where(h => !h.Key.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(h => h.Key, h => string.Join(", ", h.Value), StringComparer.OrdinalIgnoreCase);
+            Serilog.Log.Information(
+                "NetworkFileStream diag: response {Host}/{File} rangeStart={RangeStart} version={HttpVersion} status={StatusCode} headersMs={HeadersMs} headers={@Headers}",
+                Uri.Host, Path.GetFileName(Uri.LocalPath), WritePosition, response.Version, (int)response.StatusCode, diagSw.ElapsedMilliseconds, diagHeaders);
+        }
+        catch { }
 
         try
         {
@@ -299,6 +321,19 @@ public class NetworkFileStream : Stream, IUpdatable
 		public void Dispose() => Response?.Dispose();
 	}
 
+	// diag: temporary instrumentation
+	private static bool DiagLogException(Exception ex, long received, long elapsedMs)
+	{
+		try
+		{
+			Serilog.Log.Information(
+				"NetworkFileStream diag: read loop exception {ExceptionType} {Message} httpRequestError={HttpRequestError} received={Received} elapsedMs={ElapsedMs}",
+				ex.GetType().FullName, ex.Message, (ex as HttpIOException)?.HttpRequestError, received, elapsedMs);
+		}
+		catch { }
+		return false;
+	}
+
 	/// <summary> Download <see cref="Uri"/> to <see cref="SaveFilePath"/>.</summary>
 	private async Task DownloadToFile(BlockResponse block)
 	{
@@ -309,6 +344,13 @@ public class NetworkFileStream : Stream, IUpdatable
 		var nextFlush = downloadPosition + DATA_FLUSH_SZ;
 		var buff = new byte[DOWNLOAD_BUFF_SZ];
 
+		// diag: temporary instrumentation
+		var diagSw = System.Diagnostics.Stopwatch.StartNew();
+		var diagStart = downloadPosition;
+		long diagFirstByteMs = -1;
+		var diagReads = 0;
+		var diagLastRead = -1;
+
 		try
 		{
 			DateTime startTime = DateTime.UtcNow;
@@ -317,6 +359,11 @@ public class NetworkFileStream : Stream, IUpdatable
 			do
 			{
 				bytesRead = await networkStream.ReadAsync(buff, _cancellationSource.Token);
+				// diag: temporary instrumentation
+				diagReads++;
+				diagLastRead = bytesRead;
+				if (bytesRead > 0 && diagFirstByteMs < 0)
+					diagFirstByteMs = diagSw.ElapsedMilliseconds;
 				await _writeFile.WriteAsync(buff, 0, bytesRead, _cancellationSource.Token);
 
 				downloadPosition += bytesRead;
@@ -348,6 +395,12 @@ public class NetworkFileStream : Stream, IUpdatable
 
 			} while (downloadPosition < endPosition && !IsCancelled && bytesRead > 0);
 
+			// diag: temporary instrumentation
+			Serilog.Log.Information(
+				"NetworkFileStream diag: read loop ended start={Start} received={Received} expectedBlock={BlockSize} endPosition={EndPosition} elapsedMs={ElapsedMs} firstByteMs={FirstByteMs} reads={Reads} lastRead={LastRead} cleanEof={CleanEof} cancelled={Cancelled} reachedEnd={ReachedEnd}",
+				diagStart, downloadPosition - diagStart, block.BlockSize, endPosition, diagSw.ElapsedMilliseconds, diagFirstByteMs, diagReads, diagLastRead,
+				bytesRead == 0 && downloadPosition < endPosition, IsCancelled, downloadPosition >= endPosition);
+
 			await _writeFile.FlushAsync(_cancellationSource.Token);
 			WritePosition = downloadPosition;
 
@@ -356,6 +409,11 @@ public class NetworkFileStream : Stream, IUpdatable
 
 			if (WritePosition > endPosition)
 				throw new WebException($"Downloaded size (0x{WritePosition:X10}) is greater than {nameof(ContentLength)} (0x{ContentLength:X10}).");
+		}
+		// diag: temporary instrumentation
+		catch (Exception ex) when (DiagLogException(ex, downloadPosition - diagStart, diagSw.ElapsedMilliseconds))
+		{
+			throw;
 		}
 		catch (OperationCanceledException)
 		{
