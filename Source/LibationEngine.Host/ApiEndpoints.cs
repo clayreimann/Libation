@@ -170,7 +170,7 @@ public static class ApiEndpoints
 			await next();
 		});
 
-	public static void Map(WebApplication app, DaemonOptions options, CycleState state, CycleScheduler scheduler, IEngineData data, LiberationQueue queue, Func<string, LiberationJob?>? createBookJob = null, AccountAuthMonitor? authMonitor = null, LoginSessions? logins = null, Func<string, LiberationJob?>? createUploadJob = null, Func<string, ConvertJobResult>? createConvertJob = null, Func<string, bool, LiberationJob?>? createProgressJob = null, ActivityLog? activity = null, DaemonLogBuffer? logs = null)
+	public static void Map(WebApplication app, DaemonOptions options, CycleState state, CycleScheduler scheduler, IEngineData data, LiberationQueue queue, Func<string, LiberationJob?>? createBookJob = null, AccountAuthMonitor? authMonitor = null, LoginSessions? logins = null, Func<string, LiberationJob?>? createUploadJob = null, Func<string, ConvertJobResult>? createConvertJob = null, Func<string, bool, LiberationJob?>? createProgressJob = null, ActivityLog? activity = null, DaemonLogBuffer? logs = null, Func<string, LiberationJob?>? createSplitBookJob = null, Func<string, LiberationJob?>? createPdfJob = null)
 	{
 		activity ??= new ActivityLog();
 		logs ??= new DaemonLogBuffer();
@@ -633,24 +633,28 @@ public static class ApiEndpoints
 			.Produces<ErrorDto>(StatusCodes.Status404NotFound);
 
 		var enqueueLock = new object();
-		api.MapPost("/library/{asin}/liberate", (string asin) =>
+		api.MapPost("/library/{asin}/liberate", (string asin, bool? splitByChapter) =>
 		{
+			var create = splitByChapter == true ? createSplitBookJob : createBookJob;
+			if (splitByChapter == true && create is null)
+				return Error("This daemon cannot split a download by chapter.", StatusCodes.Status501NotImplemented);
 			lock (enqueueLock)
 			{
 				if (queue.Jobs.GetAllItems().Except(queue.Jobs.Completed).Any(j => string.Equals(j.LibraryBook.Book.AudibleProductId, asin, StringComparison.OrdinalIgnoreCase)))
 					return Error("That book is already queued.", StatusCodes.Status409Conflict);
-				if (createBookJob?.Invoke(asin) is not { } job)
+				if (create?.Invoke(asin) is not { } job)
 					return NoSuchBook();
 
 				queue.Jobs.Enqueue([job]);
 				queue.StartOrWake();
 				return Results.Json(QueueMapper.ToDto(job, "queued"), statusCode: StatusCodes.Status202Accepted);
 			}
-		}).WithSummary("Queues one book for liberation, re-downloading it if already liberated. 202 with the job, 404 unknown ASIN, 409 already queued.")
+		}).WithSummary("Queues one book for liberation, re-downloading it if already liberated. ?splitByChapter=true splits this download into a file per chapter whatever the saved settings say, as the desktop's \"Download split by chapters\"; the saved settings are not changed. 202 with the job, 404 unknown ASIN, 409 already queued, 501 when the daemon cannot split.")
 			.WithName("liberateBook").WithTags("library")
 			.Produces<QueueJobDto>(StatusCodes.Status202Accepted)
 			.Produces<ErrorDto>(StatusCodes.Status404NotFound)
-			.Produces<ErrorDto>(StatusCodes.Status409Conflict);
+			.Produces<ErrorDto>(StatusCodes.Status409Conflict)
+			.Produces<ErrorDto>(StatusCodes.Status501NotImplemented);
 
 		api.MapPost("/library/{asin}/locate", async (string asin, LocateRequest? body) =>
 		{
@@ -977,6 +981,53 @@ public static class ApiEndpoints
 		}).WithSummary("Queues many books for liberation; ones already queued are conflict. 202 with a result per ASIN, 400 bad body or over 5000 ASINs.")
 			.WithName("bulkLiberateBooks").WithTags("library")
 			.Produces<BulkResultDto>(StatusCodes.Status202Accepted)
+			.Produces<ErrorDto>(StatusCodes.Status400BadRequest);
+
+		api.MapPost("/library/liberate-pdfs", () =>
+		{
+			if (createPdfJob is null)
+				return Error("This daemon cannot queue PDF-only downloads.", StatusCodes.Status501NotImplemented);
+			var results = new List<BulkItemDto>();
+			lock (enqueueLock)
+			{
+				var active = queue.Jobs.GetAllItems().Except(queue.Jobs.Completed)
+					.Select(j => j.LibraryBook.Book.AudibleProductId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+				var jobs = new List<LiberationJob>();
+				foreach (var asin in data.GetAsinsNeedingPdf())
+				{
+					if (active.Contains(asin))
+						results.Add(new(asin, BulkResults.Conflict));
+					else if (createPdfJob(asin) is not { } job)
+						results.Add(new(asin, BulkResults.NotFound));
+					else
+					{
+						jobs.Add(job);
+						results.Add(new(asin, BulkResults.Ok));
+					}
+				}
+				if (jobs.Count > 0)
+				{
+					queue.Jobs.Enqueue(jobs);
+					queue.StartOrWake();
+				}
+			}
+			return Results.Json(BulkResults.Summarize(results), statusCode: StatusCodes.Status202Accepted);
+		}).WithSummary("Queues a PDF-only download for every book whose PDF is not downloaded yet, as the desktop's \"Begin PDF Only Backups\"; books already queued are conflict. 202 with a result per ASIN, 501 when the daemon cannot.")
+			.WithName("liberatePdfs").WithTags("library")
+			.Produces<BulkResultDto>(StatusCodes.Status202Accepted)
+			.Produces<ErrorDto>(StatusCodes.Status501NotImplemented);
+
+		api.MapPost("/library/status-auto", async (AutoStatusRequest? body) =>
+		{
+			if (Validate(body?.Asins) is { } invalid)
+				return invalid;
+			if (!body!.SetDownloaded && !body.SetNotDownloaded)
+				return Error("Set setDownloaded, setNotDownloaded or both.", StatusCodes.Status400BadRequest);
+			return Results.Json(await data.AutoSetBookStatus(Distinct(body.Asins!), body.SetDownloaded, body.SetNotDownloaded, body.Apply));
+		}).WithSummary("Sets each book's download status from whether its audio file is on disk, as the desktop's \"Set 'Downloaded' status automatically\": setDownloaded marks books with a file liberated, setNotDownloaded marks books without one not liberated. apply false (the default) only reports what would change. 200 with the ASINs per change, 400 bad body or over 5000 ASINs.")
+			.WithName("autoSetBookStatus").WithTags("library")
+			.Accepts<AutoStatusRequest>("application/json")
+			.Produces<AutoStatusDto>(StatusCodes.Status200OK)
 			.Produces<ErrorDto>(StatusCodes.Status400BadRequest);
 
 		api.MapGet("/settings", () => data.GetSettings())
