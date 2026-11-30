@@ -200,7 +200,19 @@ public class NetworkFileStream : Stream, IUpdatable
 				Serilog.Log.Information("NetworkFileStream diag: loop iteration start {WritePosition} {ContentLength}", WritePosition, ContentLength);
 				try
 				{
+					var blockStart = WritePosition;
 					await DownloadToFile(blockResponse);
+
+					// A 206 may cover less than the open-ended range asked for (CloudFront serves cached init-segment ranges).
+					if (WritePosition < ContentLength && !IsCancelled)
+					{
+						if (WritePosition == blockStart)
+							throw new WebException($"Server at {Uri.Host} returned an empty range at position 0x{WritePosition:X10}.");
+
+						_writeFile.Position = startPosition = WritePosition;
+						blockResponse.Dispose();
+						blockResponse = await RequestNextByteRangeAsync(client);
+					}
 				}
 				catch (HttpIOException e)
 					when (e.HttpRequestError is HttpRequestError.ResponseEnded
