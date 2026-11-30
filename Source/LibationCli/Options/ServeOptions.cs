@@ -192,6 +192,8 @@ internal class ServeOptions : OptionsBase
 			})
 		{
 			CreateBookJob = asin => new LiberateOptions { SharedQueue = queue }.CreateTargetedJob(queue, asin),
+			CreateSplitBookJob = asin => new LiberateOptions { SharedQueue = queue, JobConfiguration = SplitByChapterConfiguration() }.CreateTargetedJob(queue, asin),
+			CreatePdfJob = asin => new LiberateOptions { SharedQueue = queue }.CreatePdfJob(queue, asin),
 			CreateUploadJob = asin => AudiobookshelfUploadJob.Create(queue, asin),
 			CreateConvertJob = asin => Mp3ConversionJob.Create(queue, asin),
 			CreateProgressJob = (asin, force) => ProgressPushJob.Create(queue, asin, force),
@@ -210,4 +212,12 @@ internal class ServeOptions : OptionsBase
 	internal static bool ReconcileMayContinue(int scanRc, IReadOnlyList<AccountScanOutcome>? outcomes)
 		=> scanRc is 0 or (int)ExitCode.ScanPartlyFailed
 			|| (outcomes is { Count: > 0 } && outcomes.Where(o => !o.Succeeded).All(o => o.NeedsLogin));
+
+	/// <summary>The saved settings with chapter splitting on, for one download, as the desktop's "Download split by chapters" builds them.</summary>
+	private static Configuration SplitByChapterConfiguration()
+	{
+		var config = Configuration.Instance.CreateEphemeralCopy();
+		config.AllowLibationFixup = config.SplitFilesByChapter = true;
+		return config;
+	}
 }

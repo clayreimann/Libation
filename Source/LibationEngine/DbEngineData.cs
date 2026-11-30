@@ -313,6 +313,44 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 	public Task<IReadOnlyList<BulkItemDto>> BulkPurge(IReadOnlyList<string> asins)
 		=> Bulk(asins, lb => lb.IsDeleted, books => books.PermanentlyDeleteBooksAsync());
 
+	public async Task<AutoStatusDto> AutoSetBookStatus(IReadOnlyList<string> asins, bool setDownloaded, bool setNotDownloaded, bool apply)
+	{
+		var known = DbContexts.GetLibrary_Flat_NoTracking()
+			.GroupBy(lb => lb.Book.AudibleProductId, StringComparer.Ordinal)
+			.ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+		var toDownloaded = new List<LibraryBook>();
+		var toNotDownloaded = new List<LibraryBook>();
+		var missing = new List<string>();
+		foreach (var asin in asins)
+		{
+			if (!known.TryGetValue(asin, out var lb))
+			{
+				missing.Add(asin);
+				continue;
+			}
+			var status = lb.Book.UserDefinedItem.BookStatus;
+			var onDisk = AudibleFileStorage.Audio.GetPath(lb.Book.AudibleProductId) is not null;
+			if (setDownloaded && onDisk && status != LiberatedStatus.Liberated)
+				toDownloaded.Add(lb);
+			else if (setNotDownloaded && !onDisk && status != LiberatedStatus.NotLiberated)
+				toNotDownloaded.Add(lb);
+		}
+
+		if (apply)
+		{
+			if (toDownloaded.Count > 0)
+				await toDownloaded.UpdateBookStatusAsync(LiberatedStatus.Liberated);
+			if (toNotDownloaded.Count > 0)
+				await toNotDownloaded.UpdateBookStatusAsync(LiberatedStatus.NotLiberated);
+		}
+
+		return new(toDownloaded.Select(lb => lb.Book.AudibleProductId).ToList(), toNotDownloaded.Select(lb => lb.Book.AudibleProductId).ToList(), missing, apply);
+	}
+
+	public IReadOnlyList<string> GetAsinsNeedingPdf()
+		=> DbContexts.GetLibrary_Flat_NoTracking().Where(lb => lb.NeedsPdfDownload).Select(lb => lb.Book.AudibleProductId).Distinct().ToList();
+
 	private static string ApplyTags(string current, TagEdit edit)
 	{
 		if (edit.Set is not null)

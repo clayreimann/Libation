@@ -8,10 +8,12 @@ interface Props {
   label: string;
   value: string;
   error?: string;
+  /** Previews with this book instead of the daemon's sample. */
+  asin?: string;
   onChange: (v: string) => void;
 }
 
-export function TemplateField({ id, label, value, error, onChange }: Props) {
+export function TemplateField({ id, label, value, error, asin, onChange }: Props) {
   const [preview, setPreview] = useState<TemplatePreview | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
 
@@ -23,7 +25,7 @@ export function TemplateField({ id, label, value, error, onChange }: Props) {
     }
     const ctl = new AbortController();
     const t = window.setTimeout(() => {
-      api.previewTemplate({ template: value, kind: TEMPLATE_KINDS[id] }, ctl.signal).then(
+      api.previewTemplate({ template: value, kind: TEMPLATE_KINDS[id], asin: asin ?? null }, ctl.signal).then(
         (p) => {
           setPreview(p);
           setFailed(null);
@@ -35,7 +37,7 @@ export function TemplateField({ id, label, value, error, onChange }: Props) {
       window.clearTimeout(t);
       ctl.abort();
     };
-  }, [id, value]);
+  }, [id, value, asin]);
 
   return (
     <div className="field wide">

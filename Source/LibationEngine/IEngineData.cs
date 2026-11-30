@@ -137,6 +137,12 @@ public interface IEngineData
 	Task<IReadOnlyList<BulkItemDto>> BulkSetPdfStatus(IReadOnlyList<string> asins, LiberatedStatus status);
 	Task<IReadOnlyList<BulkItemDto>> BulkSetTrash(IReadOnlyList<string> asins, bool inTrash);
 	Task<IReadOnlyList<BulkItemDto>> BulkPurge(IReadOnlyList<string> asins);
+
+	/// <summary>Sets each book's status from whether its audio file is on disk, as the desktop's "Set 'Downloaded' status automatically"; reports only when <paramref name="apply"/> is false.</summary>
+	Task<AutoStatusDto> AutoSetBookStatus(IReadOnlyList<string> asins, bool setDownloaded, bool setNotDownloaded, bool apply);
+
+	/// <summary>Books in the library whose PDF still needs downloading, as the desktop's "Begin PDF Only Backups" picks them.</summary>
+	IReadOnlyList<string> GetAsinsNeedingPdf();
 	SettingsDto GetSettings();
 
 	/// <summary>Validates every key before applying any; a rejected patch changes nothing.</summary>

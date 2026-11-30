@@ -23,6 +23,7 @@ export type QualityApply = Fix<S["QualityApplyDto"]>;
 export type Bookmark = Fix<S["BookmarkDto"]>;
 export type Stats = Fix<S["BackupCountsDto"]>;
 export type AsinList = Fix<S["LibraryAsinsDto"]>;
+export type AutoStatus = Fix<S["AutoStatusDto"]>;
 export type LibraryPage = Fix<S["LibraryPageDto"]>;
 export type QueueJob = Fix<S["QueueJobDto"]>;
 export type PendingDecision = Fix<S["PendingDecisionDto"]>;
