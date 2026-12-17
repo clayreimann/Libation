@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { Bookmark } from "../api/types";
 import { bookmarkFormats, bookmarkLine, countLine } from "../bookmarks";
 
-export function BookmarksExport({ asin }: { asin: string }) {
+/** autoLoad fetches at once when it changes, for the row menu's "View bookmarks/clips". */
+export function BookmarksExport({ asin, autoLoad }: { asin: string; autoLoad?: number }) {
   const [state, setState] = useState<{ asin: string; list: Bookmark[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -21,6 +22,10 @@ export function BookmarksExport({ asin }: { asin: string }) {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (autoLoad) void load();
+  }, [autoLoad, asin]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <>

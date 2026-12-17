@@ -5,6 +5,7 @@ import { GROUPS, FIXUP_DEPENDENTS, TEMPLATE_FIELDS, booksFixedByEnvironment, bui
 import { AbsSettings } from "./AbsSettings";
 import { FieldInput } from "./FieldInput";
 import { TemplateField } from "./TemplateField";
+import { previewBook, setPreviewBook, type PreviewBook } from "../templatePreview";
 
 export function SettingsPage() {
   const [saved, setSaved] = useState<Draft | null>(null);
@@ -19,6 +20,7 @@ export function SettingsPage() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [clearToken, setClearToken] = useState(false);
   const [section, setSection] = useState("s-folders");
+  const [preview, setPreview] = useState<PreviewBook | null>(previewBook);
 
   const load = (s: Settings) => {
     const d = toDraft(s);
@@ -31,6 +33,11 @@ export function SettingsPage() {
   useEffect(() => {
     api.settings().then(load, (e: Error) => setLoadError(e.message));
   }, []);
+
+  const ready = !!settings;
+  useEffect(() => {
+    if (ready && preview) document.getElementById("s-naming")?.scrollIntoView({ block: "start" });
+  }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const skip = useMemo(() => (booksLocked ? new Set(["books"]) : new Set<string>()), [booksLocked]);
   const built = useMemo(() => (saved ? withTokenClear(buildPatch(saved, draft, skip), clearToken) : null), [saved, draft, skip, clearToken]);
@@ -148,9 +155,17 @@ export function SettingsPage() {
 
       <section id="s-naming">
         <h3>File naming</h3>
+        {preview && (
+          <p className="muted small">
+            Previewing with <strong>{preview.title}</strong>.{" "}
+            <button type="button" className="linklike" onClick={() => { setPreviewBook(null); setPreview(null); }}>
+              Use the sample book
+            </button>
+          </p>
+        )}
         <div className="fields">
           {TEMPLATE_FIELDS.map((f) => (
-            <TemplateField key={f.key} id={f.key} label={f.label} value={String(draft[f.key])} error={shown[f.key]} onChange={(v) => set(f.key, v)} />
+            <TemplateField key={f.key} id={f.key} label={f.label} value={String(draft[f.key])} error={shown[f.key]} asin={preview?.asin} onChange={(v) => set(f.key, v)} />
           ))}
         </div>
       </section>

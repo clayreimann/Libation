@@ -220,6 +220,19 @@ public partial class ApiTests
 		public Task<IReadOnlyList<BulkItemDto>> BulkPurge(IReadOnlyList<string> asins)
 			=> Bulk("bulkpurge", asins);
 
+		public Task<AutoStatusDto> AutoSetBookStatus(IReadOnlyList<string> asins, bool setDownloaded, bool setNotDownloaded, bool apply)
+		{
+			Calls.Add($"autostatus:{setDownloaded}:{setNotDownloaded}:{apply}:{string.Join(',', asins)}");
+			return Task.FromResult(new AutoStatusDto(
+				setDownloaded ? asins.Where(a => a == "B000000001").ToList() : [],
+				setNotDownloaded ? asins.Where(a => a == "B000000002").ToList() : [],
+				asins.Where(a => a is not ("B000000001" or "B000000002")).ToList(),
+				apply));
+		}
+
+		public List<string> NeedingPdf = ["B000000001", "nope"];
+		public IReadOnlyList<string> GetAsinsNeedingPdf() => NeedingPdf.ToList();
+
 		public bool InactiveRunning;
 
 		public InactiveScanStart StartInactiveScan(IReadOnlyList<string>? accountIds, Action<EngineEvent> publish)
@@ -377,6 +390,7 @@ public partial class ApiTests
 		public int ScanCalls, LiberateCalls;
 		public readonly List<string> ScanSubsets = [];
 		public readonly List<string?> ScanLocales = [];
+		public readonly List<string> SplitJobs = [], PdfJobs = [];
 		public volatile TaskCompletionSource? Gate;
 		public readonly SemaphoreSlim ScanEntered = new(0);
 
@@ -417,6 +431,8 @@ public partial class ApiTests
 				_ => Task.FromResult(0))
 			{
 				CreateBookJob = asin => asin == "B000000001" ? Job(asin) : null,
+				CreateSplitBookJob = asin => { if (asin != "B000000001") return null; lock (SplitJobs) SplitJobs.Add(asin); return Job(asin); },
+				CreatePdfJob = asin => { if (asin == "nope") return null; lock (PdfJobs) PdfJobs.Add(asin); return Job(asin); },
 				CreateUploadJob = asin => asin switch
 				{
 					"B000000001" => Liberated(Job(asin)),

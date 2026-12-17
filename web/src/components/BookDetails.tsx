@@ -25,7 +25,11 @@ interface Props {
   onChange: (b: Book) => void;
   onClose: () => void;
   onSearch: (q: string, sort?: SortState) => void;
+  /** Scrolls to and focuses a section when the row menu opened the details for it; nonce repeats it for the same book. */
+  focus?: { section: DetailsSection; nonce: number } | null;
 }
+
+export type DetailsSection = "tags" | "locate" | "bookmarks";
 
 const statusValue = (s: string) => (s === "Liberated" ? "liberated" : s === "NotLiberated" ? "notLiberated" : "error");
 
@@ -33,7 +37,7 @@ function ratingText(r: { overall: number; performance: number; story: number }):
   return r.overall > 0 ? `${stars(r.overall)} ${r.overall.toFixed(1)} (performance ${r.performance.toFixed(1)}, story ${r.story.toFixed(1)})` : "none";
 }
 
-export function BookDetails({ book, variant = "drawer", onChange, onClose, onSearch }: Props) {
+export function BookDetails({ book, variant = "drawer", onChange, onClose, onSearch, focus }: Props) {
   const player = usePlayer();
   const [detail, setDetail] = useState<BookDetail | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -76,6 +80,16 @@ export function BookDetails({ book, variant = "drawer", onChange, onClose, onSea
   }, [book.asin, hasAudio, refresh]);
 
   useEffect(() => {
+    if (!focus) return;
+    const t = window.setTimeout(() => {
+      const el = document.getElementById(`d-${focus.section}`);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      el?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
+    }, 50);
+    return () => window.clearTimeout(t);
+  }, [focus?.nonce, book.asin]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
     if (variant === "panel") return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
@@ -87,7 +101,7 @@ export function BookDetails({ book, variant = "drawer", onChange, onClose, onSea
     setMsg(null);
     try {
       const res = await fn();
-      if (res && typeof res === "object" && "asin" in res) {
+      if (res && typeof res === "object" && "asin" in res && "bookStatus" in res) {
         const b = res as Book;
         onChange(b);
         setTags(b.tags);
@@ -269,10 +283,13 @@ export function BookDetails({ book, variant = "drawer", onChange, onClose, onSea
 
         {!book.inTrash && <ProgressPanel asin={book.asin} lengthMinutes={book.lengthInMinutes} disabled={busy} />}
 
-        <BookmarksExport asin={book.asin} />
+        <div id="d-bookmarks">
+          <BookmarksExport asin={book.asin} autoLoad={focus?.section === "bookmarks" ? focus.nonce : undefined} />
+        </div>
 
         <h3>Tags</h3>
         <form
+          id="d-tags"
           className="row"
           onSubmit={(e) => {
             e.preventDefault();
@@ -310,6 +327,7 @@ export function BookDetails({ book, variant = "drawer", onChange, onClose, onSea
 
         <h3>Locate file</h3>
         <form
+          id="d-locate"
           className="row"
           onSubmit={(e) => {
             e.preventDefault();

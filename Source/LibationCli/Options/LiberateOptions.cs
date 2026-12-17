@@ -51,6 +51,13 @@ public class LiberateOptions : ProcessableOptionsBase
 
 	internal LiberationQueue? SharedQueue { get; init; }
 
+	/// <summary>
+	/// Settings for the jobs this instance builds, in place of the saved ones. The daemon's "download split by
+	/// chapters" passes an ephemeral copy here, as the desktop's context menu does, so one book can differ from
+	/// the saved settings without changing them.
+	/// </summary>
+	internal Configuration? JobConfiguration { get; init; }
+
 	#endregion
 
 	/// <summary>
@@ -105,14 +112,14 @@ public class LiberateOptions : ProcessableOptionsBase
 
 	internal virtual Processable CreateBookStep(DownloadOptions.LicenseInfo? license)
 	{
-		var step = CreateProcessable<DownloadDecryptBook>();
+		var step = CreateProcessable<DownloadDecryptBook>(configuration: JobConfiguration);
 		step.LicenseInfo = license;
 		return step;
 	}
 
-	internal virtual Processable CreatePdfStep() => CreateProcessable<DownloadPdf>();
+	internal virtual Processable CreatePdfStep() => CreateProcessable<DownloadPdf>(configuration: JobConfiguration);
 
-	internal virtual Processable CreateUploadStep() => CreateProcessable<UploadToAudiobookshelf>();
+	internal virtual Processable CreateUploadStep() => CreateProcessable<UploadToAudiobookshelf>(configuration: JobConfiguration);
 
 	internal LiberationJob? CreateTargetedJob(LiberationQueue queue, string asin)
 	{
@@ -123,9 +130,18 @@ public class LiberateOptions : ProcessableOptionsBase
 		return NewJob(queue, lb, pdfOnly: false);
 	}
 
+	/// <summary>A PDF-only job for one book, as the desktop's "Begin PDF Only Backups"; null when the book is unknown or has no PDF.</summary>
+	internal LiberationJob? CreatePdfJob(LiberationQueue queue, string asin)
+	{
+		if (DbContexts.GetLibraryBook_Flat_NoTracking(asin, caseSensative: false) is not LibraryBook lb || !lb.Book.HasPdf)
+			return null;
+
+		return NewJob(queue, lb, pdfOnly: true);
+	}
+
 	private LiberationJob NewJob(LiberationQueue queue, LibraryBook libraryBook, bool pdfOnly, DownloadOptions.LicenseInfo? license = null)
 	{
-		var job = new LiberationJob(libraryBook, Configuration.Instance, queue.BadBookSession);
+		var job = new LiberationJob(libraryBook, JobConfiguration ?? Configuration.Instance, queue.BadBookSession);
 		if (pdfOnly)
 			job.AddProcessable(_ => CreatePdfStep());
 		else

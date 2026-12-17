@@ -180,7 +180,7 @@ Per-book actions return the updated book, `404` for an unknown ASIN and `400` fo
 | `PUT /api/library/{asin}/status` | `{"status":"liberated"}` or `"notLiberated"` | Sets the liberated status without downloading anything. |
 | `POST /api/library/{asin}/trash` | none | Moves the book to the trash. |
 | `POST /api/library/{asin}/restore` | none | Restores it. |
-| `POST /api/library/{asin}/liberate` | none | Queues the book through the shared queue, re-downloading it if already liberated. `202` with `{"id":"…","asin":"…","title":"…","state":"queued"}`, or `409` if it is already queued. Follow it on `/api/queue` and `/api/events`. |
+| `POST /api/library/{asin}/liberate` | none | Queues the book through the shared queue, re-downloading it if already liberated. `202` with `{"id":"…","asin":"…","title":"…","state":"queued"}`, or `409` if it is already queued. Follow it on `/api/queue` and `/api/events`. `?splitByChapter=true` splits this one download into a file per chapter, as the app's Download split by chapters does, without changing the saved settings. |
 
 Bulk actions take `{"asins":[…]}` (at most 5000, duplicates are collapsed) and never fail the whole request over one book. They return `200` (`202` for liberate) with `updated` (the count of `ok`), `missing` (the unknown ASINs) and a `result` per ASIN, in request order: `ok`, `notFound` or `conflict`. An empty, missing or oversized list, or a bad `status`, returns `400`.
 
@@ -193,10 +193,13 @@ Bulk actions take `{"asins":[…]}` (at most 5000, duplicates are collapsed) and
 | `POST /api/library/restore` | `{"asins":[…]}` | Restores books; books not in the trash are `ok`. |
 | `POST /api/library/purge` | `{"asins":[…]}` | Permanently deletes books that are in the trash, which cannot be undone; any other book is `conflict`. |
 | `POST /api/library/liberate` | `{"asins":[…]}` | Queues each book; one already queued is `conflict`. |
+| `POST /api/library/liberate-pdfs` | none | Queues a PDF-only download for every book whose PDF is not downloaded yet, as the app's Begin PDF Only Backups; one already queued is `conflict`. `202`. |
 
 ```json
 {"updated":1,"missing":["nope"],"results":[{"asin":"B017V4IM1G","result":"ok"},{"asin":"B000000002","result":"conflict"},{"asin":"nope","result":"notFound"}]}
 ```
+
+`POST /api/library/status-auto` with `{"asins":[…],"setDownloaded":true,"setNotDownloaded":false,"apply":false}` is the app's Set 'Downloaded' status automatically: books whose audio file is in the Books folder become liberated (`setDownloaded`, default on) and books with none become not liberated (`setNotDownloaded`, default off). With `apply` false (the default) nothing changes and the answer says what would: `200` with `{"toDownloaded":["B0…"],"toNotDownloaded":[],"missing":[],"applied":false}`. `400` for a bad or oversized list, or with both flags off.
 
 `GET /api/settings` returns the Books and working folders (with whether each exists and is writable), file naming templates, download, MP3, queue and library options, log level, replacement characters, and the Audiobookshelf options (including `audiobookshelf.tokenSet`, whether an API token is saved). It never includes tokens, key files or account data.
 

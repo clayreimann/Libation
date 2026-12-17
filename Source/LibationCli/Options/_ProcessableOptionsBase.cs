@@ -26,10 +26,10 @@ public abstract class ProcessableOptionsBase : OptionsBase
 
 	private static string NormalizeProductId(string id) => id.Trim().TrimStart('[').TrimEnd(']');
 
-	protected static TProcessable CreateProcessable<TProcessable>(EventHandler<LibraryBook>? completedAction = null)
+	protected static TProcessable CreateProcessable<TProcessable>(EventHandler<LibraryBook>? completedAction = null, Configuration? configuration = null)
 		where TProcessable : Processable, IProcessable<TProcessable>
 	{
-		var strProc = TProcessable.Create(Configuration.Instance);
+		var strProc = TProcessable.Create(configuration ?? Configuration.Instance);
 		LibraryBook? currentLibraryBook = null;
 
 		if (Environment.UserInteractive && !Console.IsOutputRedirected && !Console.IsErrorRedirected)

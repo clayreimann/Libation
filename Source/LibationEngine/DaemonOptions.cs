@@ -22,6 +22,15 @@ public sealed record DaemonJobs(
 	/// <summary>Builds the job for one book by ASIN, or null when the book is not in the library.</summary>
 	public Func<string, LiberationJob?>? CreateBookJob { get; init; }
 
+	/// <summary>
+	/// Builds the job for one book by ASIN with the files split by chapter for this download only, as the desktop's
+	/// "Download split by chapters"; null when the book is not in the library.
+	/// </summary>
+	public Func<string, LiberationJob?>? CreateSplitBookJob { get; init; }
+
+	/// <summary>Builds a PDF-only job for one book by ASIN, or null when the book is not in the library or has no PDF.</summary>
+	public Func<string, LiberationJob?>? CreatePdfJob { get; init; }
+
 	/// <summary>Builds an upload-only job for one book by ASIN, or null when the book is not in the library.</summary>
 	public Func<string, LiberationJob?>? CreateUploadJob { get; init; }
 

@@ -425,7 +425,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queues one book for liberation, re-downloading it if already liberated. 202 with the job, 404 unknown ASIN, 409 already queued. */
+        /** Queues one book for liberation, re-downloading it if already liberated. ?splitByChapter=true splits this download into a file per chapter whatever the saved settings say, as the desktop's "Download split by chapters"; the saved settings are not changed. 202 with the job, 404 unknown ASIN, 409 already queued, 501 when the daemon cannot split. */
         post: operations["liberateBook"];
         delete?: never;
         options?: never;
@@ -721,6 +721,40 @@ export interface paths {
         put?: never;
         /** Queues many books for liberation; ones already queued are conflict. 202 with a result per ASIN, 400 bad body or over 5000 ASINs. */
         post: operations["bulkLiberateBooks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/liberate-pdfs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queues a PDF-only download for every book whose PDF is not downloaded yet, as the desktop's "Begin PDF Only Backups"; books already queued are conflict. 202 with a result per ASIN, 501 when the daemon cannot. */
+        post: operations["liberatePdfs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/status-auto": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sets each book's download status from whether its audio file is on disk, as the desktop's "Set 'Downloaded' status automatically": setDownloaded marks books with a file liberated, setNotDownloaded marks books without one not liberated. apply false (the default) only reports what would change. 200 with the ASINs per change, 400 bad body or over 5000 ASINs. */
+        post: operations["autoSetBookStatus"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1210,6 +1244,21 @@ export interface components {
             sizeBytes: number | string;
             /** Format: double */
             durationSec?: null | number | string;
+        };
+        AutoStatusDto: {
+            toDownloaded: string[];
+            toNotDownloaded: string[];
+            missing: string[];
+            applied: boolean;
+        };
+        AutoStatusRequest: {
+            asins?: null | string[];
+            /** @default true */
+            setDownloaded?: boolean;
+            /** @default false */
+            setNotDownloaded?: boolean;
+            /** @default false */
+            apply?: boolean;
         };
         BackupCountsDto: {
             /** Format: int32 */
@@ -3074,7 +3123,9 @@ export interface operations {
     };
     liberateBook: {
         parameters: {
-            query?: never;
+            query?: {
+                splitByChapter?: boolean;
+            };
             header?: never;
             path: {
                 asin: string;
@@ -3103,6 +3154,15 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3879,6 +3939,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BulkResultDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+        };
+    };
+    liberatePdfs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkResultDto"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+        };
+    };
+    autoSetBookStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["AutoStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoStatusDto"];
                 };
             };
             /** @description Bad Request */

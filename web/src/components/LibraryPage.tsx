@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type ExportFormat } from "../api/client";
+import { api, ApiError, type ExportFormat } from "../api/client";
 import type { Book, LibraryPage as Page, Stats } from "../api/types";
 import { notOk, type BulkSummary } from "../bulk";
 import { columns, loadVisible, saveVisible, toggleColumn, type ColumnId } from "../columns";
-import { countQueries, seriesQuery, withHideEpisodes } from "../filters";
+import { audibleUrl, countQueries, seriesQuery, withHideEpisodes } from "../filters";
 import { formatDate, formatLength, formatTime, humanize, stars } from "../format";
 import { groupPodcasts, needsParents, type ParentRow } from "../podcasts";
 import { defaultQuery } from "../quickFilters";
@@ -17,7 +17,7 @@ import { StatusLamp } from "./StatusLamp";
 import { seriesSort } from "../series";
 import { loadSort, saveSort, toggleSort, type SortKey, type SortState } from "../sort";
 import { useLive } from "../live";
-import { BookDetails } from "./BookDetails";
+import { BookDetails, type DetailsSection } from "./BookDetails";
 import { usePlayer } from "./Player";
 import { BulkMenu, type BulkOp } from "./BulkMenu";
 import { Cover } from "./Cover";
@@ -28,6 +28,12 @@ import { Popover } from "./Popover";
 import { SeriesBrowser } from "./SeriesBrowser";
 import { QualityPanel } from "./QualityPanel";
 import { SyntaxHelp } from "./SyntaxHelp";
+import { AutoStatusPanel } from "./AutoStatusPanel";
+import { RowMenu } from "./RowMenu";
+import { bookMenu, copyText, parentMenu, rowText, type ParentAction, type RowAction } from "../rowMenu";
+import { convertOutcome } from "../convert";
+import { pushView } from "../progress";
+import { setPreviewBook } from "../templatePreview";
 
 const PAGE_SIZE = 50;
 const exportFormats: { id: ExportFormat; label: string }[] = [
@@ -58,6 +64,16 @@ function useDebounced<T>(value: T, ms: number): T {
 }
 
 const INSPECTOR_KEY = "libation.inspector";
+
+type MenuAt = { x: number; y: number };
+type OpenMenu = { kind: "book"; book: Book; at: MenuAt } | { kind: "parent"; row: ParentRow; at: MenuAt };
+
+/** Where a row's menu opens: at the pointer for a right-click, under the button for the "more" button. */
+const menuAt = (e: React.MouseEvent): MenuAt => {
+  if (e.type === "contextmenu") return { x: e.clientX, y: e.clientY };
+  const r = e.currentTarget.getBoundingClientRect();
+  return { x: r.right - 300, y: r.bottom + 4 };
+};
 
 interface Props {
   scope: Scope;
@@ -96,6 +112,8 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
   const [userSort, setSort] = useState<SortState | null>(loadSort);
   const [visible, setVisible] = useState<ColumnId[]>(loadVisible);
   const [scanMsg, setScanMsg] = useState<string | null>(null);
+  const [menu, setMenu] = useState<OpenMenu | null>(null);
+  const [detailFocus, setDetailFocus] = useState<{ section: DetailsSection; nonce: number } | null>(null);
   const abort = useRef<AbortController | null>(null);
 
   const sort = scope === "series" ? seriesSort : userSort;
@@ -233,8 +251,8 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
       case "pdfStatus":
         return runAction("Setting PDF status", asins, (o) => api.bulkSetPdfStatus(asins, op.status, o));
       case "tags":
-        return runAction(op.mode === "add" ? "Adding tags" : "Removing tags", asins, (o) =>
-          op.mode === "add" ? api.bulkAddTags(asins, op.tags, o) : api.bulkRemoveTags(asins, op.tags, o),
+        return runAction(op.mode === "add" ? "Adding tags" : op.mode === "remove" ? "Removing tags" : "Replacing tags", asins, (o) =>
+          op.mode === "add" ? api.bulkAddTags(asins, op.tags, o) : op.mode === "remove" ? api.bulkRemoveTags(asins, op.tags, o) : api.bulkReplaceTags(asins, op.tags, o),
         );
     }
   };
@@ -246,6 +264,43 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
       const res = await api.asins({ q: countQueries.notLiberated, trash: false });
       if (res.asins.length === 0) return setNotice("Nothing left to liberate.");
       await runAction("Queueing", res.asins, (o) => api.bulkLiberate(res.asins, o), "queued");
+    } catch (e) {
+      setNotice((e as Error).message);
+    }
+  };
+
+  /** The desktop's Liberate > "Liberate visible books": what the current view shows that is not downloaded. */
+  const liberateShown = async () => {
+    setNotice(null);
+    try {
+      const res = await api.asins({ q: effectiveQ ? `(${effectiveQ}) AND (${countQueries.notLiberated})` : countQueries.notLiberated, trash: false });
+      if (res.asins.length === 0) return setNotice("Nothing shown is left to liberate.");
+      await runAction("Queueing", res.asins, (o) => api.bulkLiberate(res.asins, o), "queued");
+    } catch (e) {
+      setNotice((e as Error).message);
+    }
+  };
+
+  /** The desktop's Liberate > "Begin PDF Only Backups". */
+  const liberatePdfs = async () => {
+    setNotice(null);
+    try {
+      const r = await api.liberatePdfs();
+      const conflicts = r.results.filter((x) => x.result === "conflict").length;
+      setScanMsg(r.results.length === 0 ? "No PDFs left to download." : `Queued ${r.updated} PDF ${r.updated === 1 ? "download" : "downloads"}${conflicts ? `; ${conflicts} already queued` : ""}.`);
+    } catch (e) {
+      setNotice(`Download PDFs: ${(e as Error).message}`);
+    }
+  };
+
+  /** The desktop's Liberate > "Convert all M4b to Mp3 [Long-running]". */
+  const convertAll = async () => {
+    if (!window.confirm("Queue an MP3 conversion of every liberated book that has an m4b and no mp3 yet? This can take a long time and needs disk space for both copies.")) return;
+    setNotice(null);
+    try {
+      const res = await api.asins({ q: countQueries.liberated, trash: false });
+      if (res.asins.length === 0) return setNotice("No liberated books to convert.");
+      await runAction("Queueing MP3 conversions", res.asins, (o) => api.bulkConvertMp3(res.asins, o), "queued");
     } catch (e) {
       setNotice((e as Error).message);
     }
@@ -315,6 +370,161 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
   const open = (b: Book) => {
     setDetail(b);
     setInspectorTab("details");
+    setDetailFocus(null);
+  };
+
+  const openAt = (b: Book, section: DetailsSection) => {
+    setDetail(b);
+    setInspectorTab("details");
+    setDetailFocus({ section, nonce: Date.now() });
+  };
+
+  const say = (text: string) => {
+    setNotice(null);
+    setScanMsg(text);
+  };
+
+  const fail = (label: string, e: unknown) => setNotice(`${label}: ${e instanceof Error ? e.message : String(e)}`);
+
+  const queueBook = async (b: Book, splitByChapter: boolean) => {
+    try {
+      await api.liberateBook(b.asin, { splitByChapter });
+      say(`Queued “${b.title}”${splitByChapter ? " to download split by chapters" : ""}.`);
+      bump();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) say(`“${b.title}” is already queued.`);
+      else fail("Liberate", e);
+    }
+  };
+
+  const copy = async (text: string, what: string) => say((await copyText(text)) ? `Copied ${what}.` : `Could not copy ${what}.`);
+
+  const runRowAction = async (b: Book, id: RowAction) => {
+    switch (id) {
+      case "play":
+        return player.play(b);
+      case "liberate":
+      case "redownload":
+        return queueBook(b, false);
+      case "splitChapters":
+        return queueBook(b, true);
+      case "markDownloaded":
+      case "markPending": {
+        const status = id === "markDownloaded" ? "liberated" : "notLiberated";
+        return rowAction("Set status", async () => {
+          const updated = await api.setStatus(b.asin, status);
+          if (b.pdfStatus) await api.bulkSetPdfStatus([b.asin], status);
+          patchRow(b.pdfStatus ? { ...updated, pdfStatus: status === "liberated" ? "Liberated" : "NotLiberated" } : updated);
+        });
+      }
+      case "pdfDownloaded":
+      case "pdfPending":
+        return rowAction("Set PDF status", () => api.bulkSetPdfStatus([b.asin], id === "pdfDownloaded" ? "liberated" : "notLiberated"));
+      case "convertMp3":
+        try {
+          await api.convertBook(b.asin);
+          return say(convertOutcome("ok").text);
+        } catch (e) {
+          return e instanceof ApiError && e.status === 409 ? setNotice(convertOutcome("conflict").text) : fail("Convert to MP3", e);
+        }
+      case "pushProgress":
+        try {
+          const v = pushView(await api.pushProgress(b.asin, false));
+          return v.kind === "bad" ? setNotice(v.text) : say(v.text);
+        } catch (e) {
+          return fail("Push progress", e);
+        }
+      case "absUpload":
+        try {
+          const result = (await api.absUpload([b.asin])).results[0]?.result;
+          return result === "ok" ? say("Upload to Audiobookshelf queued.") : setNotice(result === "conflict" ? "Not uploaded: the book is not liberated or already has a queued job." : "Not uploaded: the daemon does not know this book.");
+        } catch (e) {
+          return fail("Upload to Audiobookshelf", e);
+        }
+      case "locate":
+        return openAt(b, "locate");
+      case "editTags":
+        return openAt(b, "tags");
+      case "bookmarks":
+        return openAt(b, "bookmarks");
+      case "details":
+        return open(b);
+      case "trash":
+        return rowAction("Remove from library", async () => {
+          await api.trash(b.asin);
+          setDetail((d) => (d?.asin === b.asin ? null : d));
+          say(`Moved “${b.title}” to the trash.`);
+        });
+      case "restore":
+        return rowAction("Restore", () => api.restore(b.asin));
+      case "purge":
+        if (!window.confirm(`Permanently delete “${b.title}” from the trash? This cannot be undone.`)) return;
+        return rowAction("Delete", () => api.bulkPurge([b.asin]));
+      case "removeAudible":
+        return setRemoving([b.asin]);
+      case "editTemplates":
+        setPreviewBook({ asin: b.asin, title: b.title });
+        window.location.hash = routeHref({ page: "settings" });
+        return;
+      case "series":
+        return b.series[0] && showSeries(b.series[0].asin);
+      case "episodes":
+        return b.parentAsin && showSeries(b.parentAsin);
+      case "audible":
+        window.open(audibleUrl(b.locale, b.asin), "_blank", "noopener");
+        return;
+      case "copyRow":
+        return copy(rowText(b), "row");
+      case "copyAsin":
+        return copy(b.asin, "ASIN");
+    }
+  };
+
+  const runParentAction = async ({ parent }: ParentRow, id: ParentAction) => {
+    const episodeAsins = async (filter: (e: Book) => boolean = () => true) => (await api.podcastEpisodes(parent.asin, undefined)).filter((e) => !e.inTrash && filter(e)).map((e) => e.asin);
+    try {
+      switch (id) {
+        case "liberateEpisodes": {
+          const asins = await episodeAsins((e) => e.bookStatus !== "Liberated" && !e.absentFromLastScan);
+          if (asins.length === 0) return say("Every episode is already downloaded.");
+          return runAction("Queueing", asins, (o) => api.bulkLiberate(asins, o), "queued");
+        }
+        case "markEpisodesDownloaded":
+        case "markEpisodesPending": {
+          const asins = await episodeAsins();
+          return runAction("Setting status", asins, (o) => api.bulkSetStatus(asins, id === "markEpisodesDownloaded" ? "liberated" : "notLiberated", o));
+        }
+        case "trashEpisodes": {
+          const asins = await episodeAsins();
+          if (!window.confirm(`Move all ${asins.length} episodes of “${parent.title}” to the trash?`)) return;
+          return runAction("Trashing", asins, (o) => api.bulkTrash(asins, o));
+        }
+        case "episodes":
+          return showSeries(parent.asin);
+        case "audible":
+          window.open(audibleUrl(parent.locale, parent.asin), "_blank", "noopener");
+          return;
+        case "copyRow":
+          return copy(rowText(parent), "row");
+        case "copyAsin":
+          return copy(parent.asin, "ASIN");
+      }
+    } catch (e) {
+      fail("Episodes", e);
+    }
+  };
+
+  const moreButton = (label: string, onOpen: (at: MenuAt) => void) => (
+    <button className="icon-btn row-more" aria-haspopup="menu" title="More actions" aria-label={`More actions for ${label}`} onClick={(e) => onOpen(menuAt(e))} disabled={busy}>
+      <Icon name="more" size={16} />
+    </button>
+  );
+
+  /** Right-click opens the row menu; Shift+right-click keeps the browser's own. */
+  const onRowContext = (e: React.MouseEvent, openIt: (at: MenuAt) => void) => {
+    if (e.shiftKey || busy) return;
+    e.preventDefault();
+    openIt(menuAt(e));
   };
 
   const bookRow = (b: Book, nested = false) => {
@@ -324,6 +534,7 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
         key={b.asin}
         className={`bookrow clickable ${nested ? "episode" : ""} ${isSel ? "selected" : ""} ${detail?.asin === b.asin ? "focused" : ""} ${b.absentFromLastScan ? "absent" : ""}`}
         onClick={() => (phone && selecting ? toggle(b.asin) : open(b))}
+        onContextMenu={(e) => onRowContext(e, (at) => setMenu({ kind: "book", book: b, at }))}
       >
         <td className="check" onClick={(e) => e.stopPropagation()}>
           <input type="checkbox" checked={isSel} onChange={() => toggle(b.asin)} disabled={busy} aria-label={`Select ${b.title}`} />
@@ -352,6 +563,7 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
               <Icon name="play" size={14} />
             </button>
           )}
+          {moreButton(b.title, (at) => setMenu({ kind: "book", book: b, at }))}
         </td>
       </tr>
     );
@@ -369,7 +581,7 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
     const asins = episodes.map((e) => e.asin);
     const all = asins.every((a) => selected.has(a));
     return [
-      <tr key={parent.asin} className="bookrow clickable parent" onClick={() => toggleExpanded(parent.asin)}>
+      <tr key={parent.asin} className="bookrow clickable parent" onClick={() => toggleExpanded(parent.asin)} onContextMenu={(e) => onRowContext(e, (at) => setMenu({ kind: "parent", row: { kind: "parent", parent, episodes } as ParentRow, at }))}>
         <td className="check" onClick={(e) => e.stopPropagation()}>
           <input
             type="checkbox"
@@ -407,7 +619,9 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
             {id === "authors" ? parent.authors.join(", ") : id === "narrators" ? parent.narrators.join(", ") : id === "category" ? parent.categories.join(", ") : null}
           </td>
         ))}
-        <td className="actions" />
+        <td className="actions" onClick={(e) => e.stopPropagation()}>
+          {moreButton(parent.title, (at) => setMenu({ kind: "parent", row: { kind: "parent", parent, episodes } as ParentRow, at }))}
+        </td>
       </tr>,
       ...(isOpen ? episodes.map((e) => bookRow(e, true)) : []),
     ];
@@ -451,6 +665,14 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
             Hide podcast episodes
           </label>
           <div className="menu-sep" />
+          <div className="menu-label">{total} shown {total === 1 ? "book" : "books"}</div>
+          <button className="menu-item" onClick={() => { close(); void selectAllMatching(); }} disabled={total === 0 || busy || gathering} title="Then use Actions for tags, status, trash and more">
+            Select all shown
+          </button>
+          {!trash && (
+            <Popover label="Set download status from files…" className="wide sub">{() => <AutoStatusPanel query={effectiveQ} total={total} onApplied={bump} />}</Popover>
+          )}
+          <div className="menu-sep" />
           <div className="menu-label">Export {trash ? "trash" : "these books"}</div>
           {exportFormats.map((f) =>
             error ? (
@@ -492,6 +714,7 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
       book={detail}
       variant={panel ? "panel" : phone ? "sheet" : "drawer"}
       onChange={patchRow}
+      focus={detailFocus}
       onClose={() => setDetail(null)}
       onSearch={(next, nextSort) => {
         if (!panel) setDetail(null);
@@ -551,6 +774,18 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
                           Liberate {selected.size} selected
                         </button>
                       )}
+                      {effectiveQ && (
+                        <button className="menu-item" onClick={() => { close(); void liberateShown(); }} disabled={busy}>
+                          Liberate the books shown
+                        </button>
+                      )}
+                      <div className="menu-sep" />
+                      <button className="menu-item" onClick={() => { close(); void liberatePdfs(); }} title="Queues a PDF-only download for every book whose PDF is not downloaded yet">
+                        Download missing PDFs only
+                      </button>
+                      <button className="menu-item" onClick={() => { close(); void convertAll(); }} disabled={busy} title="Long-running: re-encodes every liberated m4b">
+                        Convert all liberated books to MP3…
+                      </button>
                     </div>
                   )}
                 </Popover>
@@ -744,6 +979,8 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
         </aside>
       )}
       {!panel && detailsView}
+      {menu?.kind === "book" && <RowMenu title={menu.book.title} sections={bookMenu(menu.book)} at={menu.at} onPick={(id) => void runRowAction(menu.book, id)} onClose={() => setMenu(null)} />}
+      {menu?.kind === "parent" && <RowMenu title={menu.row.parent.title} sections={parentMenu(menu.row.parent, menu.row.episodes)} at={menu.at} onPick={(id) => void runParentAction(menu.row, id)} onClose={() => setMenu(null)} />}
     </div>
   );
 }

@@ -119,6 +119,34 @@ public class DbEngineDataTests
 	}
 
 	[TestMethod]
+	public async Task GetAsinsNeedingPdf_lists_books_whose_pdf_is_not_downloaded()
+	{
+		CollectionAssert.AreEqual(new[] { "B0PDF000001" }, data.GetAsinsNeedingPdf().ToArray());
+		await data.BulkSetPdfStatus(["B0PDF000001"], LiberatedStatus.Liberated);
+		Assert.AreEqual(0, data.GetAsinsNeedingPdf().Count);
+	}
+
+	[TestMethod]
+	public async Task AutoSetBookStatus_reports_without_applying_then_applies()
+	{
+		await data.BulkSetBookStatus(["B0PDF000001"], LiberatedStatus.Liberated);
+
+		var report = await data.AutoSetBookStatus(["B0PLAIN0001", "B0PDF000001", "B0MISSING"], setDownloaded: true, setNotDownloaded: true, apply: false);
+		Assert.AreEqual(0, report.ToDownloaded.Count);
+		CollectionAssert.AreEqual(new[] { "B0PDF000001" }, report.ToNotDownloaded.ToArray());
+		CollectionAssert.AreEqual(new[] { "B0MISSING" }, report.Missing.ToArray());
+		Assert.IsFalse(report.Applied);
+		Assert.AreEqual("Liberated", data.GetBook("B0PDF000001")!.BookStatus);
+
+		var onlyDownloaded = await data.AutoSetBookStatus(["B0PDF000001"], setDownloaded: true, setNotDownloaded: false, apply: true);
+		Assert.AreEqual(0, onlyDownloaded.ToNotDownloaded.Count);
+		Assert.AreEqual("Liberated", data.GetBook("B0PDF000001")!.BookStatus);
+
+		await data.AutoSetBookStatus(["B0PDF000001"], setDownloaded: true, setNotDownloaded: true, apply: true);
+		Assert.AreEqual("NotLiberated", data.GetBook("B0PDF000001")!.BookStatus);
+	}
+
+	[TestMethod]
 	public async Task BulkSetTrash_trashes_and_restores_and_is_idempotent()
 	{
 		string[] asins = ["B0PLAIN0001", "B0TRASHED01"];

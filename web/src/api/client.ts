@@ -1,6 +1,6 @@
 import type { SortState } from "../sort";
-import { runChunked, type BulkSummary, type ChunkOptions } from "../bulk";
-import type { Activity, ActivityKind, DaemonLog, LogLevel, Account, AudioFile, Chapter, AccountPatch, AbsLibrary, AbsTest, AbsTestRequest, AsinList, BulkResult, Book, BookDetail, CancelJob, DecisionRequest, FinishedJob, JobLog, LibraryPage, LoginStart, Bookmark, BookProgress, ProgressPush, InactiveScan, RemoveFromAudible, LoginStartRequest, MoveTo, QualityApply, QualityScan, QueueJob, RatingRequest, SeriesGroup, QuickFilters, Queue, LocateScan, Settings, SettingsPatch, Stats, Status, TemplatePreview, TemplatePreviewRequest } from "./types";
+import { BULK_MAX, runChunked, type BulkSummary, type ChunkOptions } from "../bulk";
+import type { AutoStatus, Activity, ActivityKind, DaemonLog, LogLevel, Account, AudioFile, Chapter, AccountPatch, AbsLibrary, AbsTest, AbsTestRequest, AsinList, BulkResult, Book, BookDetail, CancelJob, DecisionRequest, FinishedJob, JobLog, LibraryPage, LoginStart, Bookmark, BookProgress, ProgressPush, InactiveScan, RemoveFromAudible, LoginStartRequest, MoveTo, QualityApply, QualityScan, QueueJob, RatingRequest, SeriesGroup, QuickFilters, Queue, LocateScan, Settings, SettingsPatch, Stats, Status, TemplatePreview, TemplatePreviewRequest } from "./types";
 
 export interface ApiErrorDetail {
   code?: string | null;
@@ -111,7 +111,19 @@ export const api = {
   coverUrl: (asin: string, size: "small" | "large") => `${book(asin)}/cover?size=${size}`,
   trash: (asin: string) => request<Book>("POST", `${book(asin)}/trash`),
   restore: (asin: string) => request<Book>("POST", `${book(asin)}/restore`),
-  liberateBook: (asin: string) => request<unknown>("POST", `${book(asin)}/liberate`),
+  liberateBook: (asin: string, opts: { splitByChapter?: boolean } = {}) => request<QueueJob>("POST", `${book(asin)}/liberate${opts.splitByChapter ? "?splitByChapter=true" : ""}`),
+  liberatePdfs: () => request<BulkResult>("POST", "/api/library/liberate-pdfs"),
+  /** Sets status from the files on disk; apply false only reports. Chunks at the API's 5000 ASIN limit and merges. */
+  autoStatus: async (asins: string[], opts: { setDownloaded: boolean; setNotDownloaded: boolean; apply: boolean }, signal?: AbortSignal): Promise<AutoStatus> => {
+    const merged: AutoStatus = { toDownloaded: [], toNotDownloaded: [], missing: [], applied: opts.apply };
+    for (let i = 0; i < asins.length; i += BULK_MAX) {
+      const r = await request<AutoStatus>("POST", "/api/library/status-auto", { asins: asins.slice(i, i + BULK_MAX), ...opts }, signal);
+      merged.toDownloaded.push(...r.toDownloaded);
+      merged.toNotDownloaded.push(...r.toNotDownloaded);
+      merged.missing.push(...r.missing);
+    }
+    return merged;
+  },
   audioFiles: (asin: string, signal?: AbortSignal) => request<AudioFile[]>("GET", `${book(asin)}/audio/files`, undefined, signal),
   chapters: (asin: string, signal?: AbortSignal) => request<Chapter[]>("GET", `${book(asin)}/chapters`, undefined, signal),
   audioUrl: (asin: string, file: number) => `${book(asin)}/audio?file=${file}`,
@@ -162,6 +174,7 @@ export const api = {
   bulkSetPdfStatus: (asins: string[], status: PdfChoice, o?: BulkOpts) => chunked("PUT", "/api/library/pdf-status", asins, { status }, o),
   bulkAddTags: (asins: string[], tags: string, o?: BulkOpts) => chunked("PUT", "/api/library/tags", asins, { add: tags }, o),
   bulkRemoveTags: (asins: string[], tags: string, o?: BulkOpts) => chunked("PUT", "/api/library/tags", asins, { remove: tags }, o),
+  bulkReplaceTags: (asins: string[], tags: string, o?: BulkOpts) => chunked("PUT", "/api/library/tags", asins, { tags }, o),
 };
 
 function chunked(method: string, path: string, asins: string[], extra: object, o?: BulkOpts): Promise<BulkSummary> {

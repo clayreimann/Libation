@@ -173,6 +173,16 @@ public sealed record BulkRequest(IReadOnlyList<string>? Asins);
 /// <summary>Body of <c>PUT /api/library/tags</c>; Tags replaces, Add and Remove edit, and Tags excludes the other two.</summary>
 public sealed record BulkTagsRequest(IReadOnlyList<string>? Asins, string? Tags = null, string? Add = null, string? Remove = null);
 
+/// <summary>
+/// Body of <c>POST /api/library/status-auto</c>, the desktop's "Set 'Downloaded' status automatically": books whose
+/// audio file is on disk become liberated (SetDownloaded) and books with none become not liberated (SetNotDownloaded).
+/// Apply false only reports what would change.
+/// </summary>
+public sealed record AutoStatusRequest(IReadOnlyList<string>? Asins, bool SetDownloaded = true, bool SetNotDownloaded = false, bool Apply = false);
+
+/// <summary>What <c>POST /api/library/status-auto</c> changed, or would change when Applied is false; Missing lists unknown ASINs.</summary>
+public sealed record AutoStatusDto(IReadOnlyList<string> ToDownloaded, IReadOnlyList<string> ToNotDownloaded, IReadOnlyList<string> Missing, bool Applied);
+
 /// <summary>Body of <c>PUT /api/library/status</c> and <c>/pdf-status</c>; Status is liberated or notLiberated.</summary>
 public sealed record BulkStatusRequest(IReadOnlyList<string>? Asins, string? Status);
 
