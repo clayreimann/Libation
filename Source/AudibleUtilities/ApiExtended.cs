@@ -54,6 +54,8 @@ public class ApiExtended
 			: ApiAuthenticationMethod.AdpSignature;
 	}
 
+	private static readonly TimeSpan TransientRetryDelay = TimeSpan.FromSeconds(5);
+
 	private static readonly SemaphoreSlim InteractiveLoginGate = new(1, 1);
 
 	/// <summary>Get api from existing tokens else login with 'eager' choice. External browser url is provided. Response can be external browser login or continuing with native api callbacks.</summary>
@@ -90,6 +92,30 @@ public class ApiExtended
 		}
 		catch (Exception ex)
 		{
+			if (AuthenticationExceptionHelper.IsTransientFailure(ex))
+			{
+				Serilog.Log.Logger.Warning(ex, "Transient failure creating the API for {Account}; retrying once.", account.MaskedLogEntry);
+				await Task.Delay(TransientRetryDelay);
+				try
+				{
+					var retried = await EzApiCreator.GetApiAsync(
+						locale,
+						AudibleApiStorage.AccountsSettingsFile,
+						account.GetIdentityTokensJsonPath(),
+						storeLocale);
+					return new ApiExtended(retried, account);
+				}
+				catch (Exception retryEx) when (AuthenticationExceptionHelper.IsTransientFailure(retryEx))
+				{
+					Serilog.Log.Logger.Warning(retryEx, "Transient failure persisted for {Account}; not treating it as a login problem.", account.MaskedLogEntry);
+					throw;
+				}
+				catch (Exception retryEx)
+				{
+					ex = retryEx;
+				}
+			}
+
 			if (!allowInteractiveLogin || LoginChoiceFactory is null)
 			{
 				// an account that was never logged in needs a first login, not a renewal, and saying so saves the
