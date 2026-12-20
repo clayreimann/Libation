@@ -124,6 +124,8 @@ internal class ServeOptions : OptionsBase
 		if (!TryInitializeSetup(ephemeralSettings: readonlyDir is not null))
 			return;
 
+		DbContexts.UseWriteAheadLog();
+
 		// From here on the web UI's log view sees what the log file does.
 		var logs = new DaemonLogBuffer();
 		using var logInstall = logs.Install();
