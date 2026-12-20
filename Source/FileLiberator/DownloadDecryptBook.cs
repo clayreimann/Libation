@@ -131,7 +131,14 @@ public class DownloadDecryptBook : AudioDecodable, IProcessable<DownloadDecryptB
 				await Task.Run(() => WindowsDirectory.SetCoverAsFolderIcon(folderIconPictureId, finalStorageDir, cancellationToken), cancellationToken);
 
 				Serilog.Log.Verbose("Updating liberated status for {@Book}", libraryBook.LogFriendly());
-				await libraryBook.UpdateBookStatusAsync(LiberatedStatus.Liberated, Configuration.LibationVersion, audioFormat, audioVersion);
+				try
+				{
+					await libraryBook.UpdateBookStatusAsync(LiberatedStatus.Liberated, Configuration.LibationVersion, audioFormat, audioVersion);
+				}
+				catch (Exception ex) when (ex is not OperationCanceledException)
+				{
+					Serilog.Log.Error(ex, "Files are in place but the liberated status could not be saved. {@Book}", libraryBook.LogFriendly());
+				}
 				RecordDownloadForDailyLimit(libraryBook, result.ResultFiles);
 				Serilog.Log.Verbose("Setting directory time for {@Book}", libraryBook.LogFriendly());
 				SetDirectoryTime(libraryBook, finalStorageDir);

@@ -730,7 +730,7 @@ public static class LibraryCommands
 						ratingEntry.State = Microsoft.EntityFrameworkCore.EntityState.Modified;
 				}
 
-				qtyChanges = context.SaveChanges();
+				qtyChanges = SqliteBusyRetry.Execute(context.SaveChanges);
 			}
 			if (qtyChanges > 0)
 			{

@@ -1,4 +1,5 @@
 ﻿using DataLayer;
+using Microsoft.EntityFrameworkCore;
 using LibationFileManager;
 using Serilog;
 using System;
@@ -11,6 +12,42 @@ namespace ApplicationServices;
 public static class DbContexts
 {
 	private static bool _sqliteDbValidated;
+	private static bool _useWriteAheadLog;
+	private static bool _writeAheadLogApplied;
+	private static readonly object _writeAheadLogLock = new();
+
+	/// <summary>Opt-in per process: WAL is unsafe on network shares, which desktop users may keep the database on.</summary>
+	public static void UseWriteAheadLog() => _useWriteAheadLog = true;
+
+	/// <summary>Switches the SQLite database to WAL and returns the resulting journal mode, or null on failure.</summary>
+	public static string? TryEnableWriteAheadLog(LibationContext context)
+	{
+		try
+		{
+			var connection = context.Database.GetDbConnection();
+			var wasClosed = connection.State != System.Data.ConnectionState.Open;
+			if (wasClosed)
+				connection.Open();
+			try
+			{
+				using var command = connection.CreateCommand();
+				command.CommandText = "PRAGMA journal_mode=WAL;";
+				var mode = command.ExecuteScalar()?.ToString();
+				Log.Information("SQLite journal mode is {JournalMode}", mode);
+				return mode;
+			}
+			finally
+			{
+				if (wasClosed)
+					connection.Close();
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warning(ex, "Could not enable SQLite write-ahead logging");
+			return null;
+		}
+	}
 
 	private static readonly object _initialDatabaseStatisticsCaptureLock = new();
 
@@ -58,6 +95,15 @@ public static class DbContexts
 		{
 			EssentialFileValidator.ValidateCreatedAndReport(SqliteStorage.DatabasePath);
 			_sqliteDbValidated = true;
+		}
+
+		if (_useWriteAheadLog && string.IsNullOrEmpty(Configuration.Instance.PostgresqlConnectionString))
+		{
+			lock (_writeAheadLogLock)
+			{
+				if (!_writeAheadLogApplied)
+					_writeAheadLogApplied = string.Equals(TryEnableWriteAheadLog(context), "wal", StringComparison.OrdinalIgnoreCase);
+			}
 		}
 
 		TryCaptureInitialDatabaseStatistics(context);
