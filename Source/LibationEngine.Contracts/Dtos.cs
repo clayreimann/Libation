@@ -365,10 +365,22 @@ public sealed record SettingsPatchRequest(
 public sealed record FieldErrorsDto(string Error, IReadOnlyDictionary<string, string> Fields);
 
 /// <summary>Body of <c>POST /api/settings/templates/preview</c>; Kind is folder, file, chapterFile or chapterTitle.</summary>
-public sealed record TemplatePreviewRequest(string? Template, string? Kind, string? Asin);
+/// <remarks>FolderTemplate is a draft used for the folder part of file and chapterFile previews; null means the saved one.</remarks>
+public sealed record TemplatePreviewRequest(string? Template, string? Kind, string? Asin, string? FolderTemplate = null);
 
 /// <summary>Preview is null when the template is invalid.</summary>
-public sealed record TemplatePreviewDto(bool Valid, IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings, string? Preview);
+public sealed record TemplatePreviewDto(bool Valid, IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings, string? Preview, TemplatePathPartsDto? Parts);
+
+/// <summary>A path preview by origin; Folder is null when the draft folder template is invalid and empty when it adds no folder.</summary>
+public sealed record TemplatePathPartsDto(string BooksDir, string? Folder, string FileName, string Extension, string Separator);
+
+/// <summary>Body of <c>GET /api/settings/templates/tags</c>.</summary>
+public sealed record TemplateTagsDto(IReadOnlyList<TemplateTagDto> Tags, IReadOnlyList<TemplateExampleDto> Examples);
+
+/// <summary>Group is book, series, account, audioFile, chapter or conditional; Kinds are the templates that accept the tag.</summary>
+public sealed record TemplateTagDto(string Name, string Syntax, string Insert, string Description, string Group, IReadOnlyList<string> Kinds);
+
+public sealed record TemplateExampleDto(string Title, string Template, string Kind);
 
 public sealed record QuickFilterDto(string Filter, string? Name = null);
 

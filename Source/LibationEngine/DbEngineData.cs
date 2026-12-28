@@ -440,12 +440,12 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 			return SettingsWriter.Apply(LibationFileManager.Configuration.Instance, patch);
 	}
 
-	public TemplatePreviewResult PreviewTemplate(string kind, string template, string? asin)
+	public TemplatePreviewResult PreviewTemplate(string kind, string template, string? asin, string? folderTemplate)
 	{
 		LibraryBook? book = null;
 		if (asin is not null && (book = Find(asin)) is null)
 			return new(false, null);
-		return new(true, TemplatePreview.Render(LibationFileManager.Configuration.Instance, kind, template, book));
+		return new(true, TemplatePreview.Render(LibationFileManager.Configuration.Instance, kind, template, book, folderTemplate));
 	}
 
 	private readonly LocateScanner locateScanner = new();

@@ -1,7 +1,7 @@
 import { request } from "./http";
 import type { SortState } from "../sort";
 import { BULK_MAX, runChunked, type BulkSummary, type ChunkOptions } from "../bulk";
-import type { AutoStatus, Activity, ActivityKind, DaemonLog, LogLevel, Account, AudioFile, Chapter, AccountPatch, AbsLibrary, AbsTest, AbsTestRequest, AsinList, BulkResult, Book, BookDetail, CancelJob, DecisionRequest, FinishedJob, JobLog, LibraryPage, LoginStart, Bookmark, BookProgress, ProgressPush, InactiveScan, RemoveFromAudible, LoginStartRequest, MoveTo, QualityApply, QualityScan, QueueJob, RatingRequest, SeriesGroup, QuickFilters, Queue, LocateScan, Settings, SettingsPatch, Stats, Status, TemplatePreview, TemplatePreviewRequest } from "./types";
+import type { AutoStatus, Activity, ActivityKind, DaemonLog, LogLevel, Account, AudioFile, Chapter, AccountPatch, AbsLibrary, AbsTest, AbsTestRequest, AsinList, BulkResult, Book, BookDetail, CancelJob, DecisionRequest, FinishedJob, JobLog, LibraryPage, LoginStart, Bookmark, BookProgress, ProgressPush, InactiveScan, RemoveFromAudible, LoginStartRequest, MoveTo, QualityApply, QualityScan, QueueJob, RatingRequest, SeriesGroup, QuickFilters, Queue, LocateScan, Settings, SettingsPatch, Stats, Status, TemplatePreview, TemplatePreviewRequest, TemplateTags } from "./types";
 
 export { ApiError, type ApiErrorDetail } from "./http";
 
@@ -37,6 +37,7 @@ export const api = {
   cancelLogin: (loginId: string) => request<{ loginId: string }>("DELETE", login(loginId)),
   settings: () => request<Settings>("GET", "/api/settings"),
   patchSettings: (body: SettingsPatch) => request<Settings>("PATCH", "/api/settings", body),
+  templateTags: () => request<TemplateTags>("GET", "/api/settings/templates/tags"),
   previewTemplate: (body: TemplatePreviewRequest, signal?: AbortSignal) => request<TemplatePreview>("POST", "/api/settings/templates/preview", body, signal),
   absTest: (body: AbsTestRequest) => request<AbsTest>("POST", "/api/audiobookshelf/test", body),
   absLibraries: () => request<AbsLibrary[]>("GET", "/api/audiobookshelf/libraries"),

@@ -8,6 +8,7 @@ using LibationEngine.Host;
 using DataLayer;
 using LibationEngine;
 using LibationFileManager;
+using TemplateTags = LibationFileManager.Templates.TemplateTags;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -273,8 +274,8 @@ public partial class ApiTests
 		public SettingsUpdateResult UpdateSettings(JsonElement patch)
 			=> SettingsWriter.Apply(Configuration.Instance, patch);
 
-		public TemplatePreviewResult PreviewTemplate(string kind, string template, string? asin)
-			=> asin is not (null or "B000000001") ? new(false, null) : new(true, TemplatePreview.Render(Configuration.Instance, kind, template, null));
+		public TemplatePreviewResult PreviewTemplate(string kind, string template, string? asin, string? folderTemplate)
+			=> asin is not (null or "B000000001") ? new(false, null) : new(true, TemplatePreview.Render(Configuration.Instance, kind, template, null, folderTemplate));
 
 		public Task<LocateResult> LocateFile(string asin, string path)
 		{
@@ -1375,6 +1376,7 @@ public partial class ApiTests
 			(HttpMethod.Get, "/api/settings", null),
 			(HttpMethod.Patch, "/api/settings", "{}"),
 			(HttpMethod.Post, "/api/settings/templates/preview", "{\"template\":\"<title>\",\"kind\":\"file\"}"),
+			(HttpMethod.Get, "/api/settings/templates/tags", null),
 			(HttpMethod.Put, "/api/library/B000000001/tags", "{\"tags\":\"x\"}"),
 			(HttpMethod.Put, "/api/library/B000000001/status", "{\"status\":\"liberated\"}"),
 			(HttpMethod.Post, "/api/library/B000000001/trash", null),
@@ -1506,6 +1508,83 @@ public partial class ApiTests
 		Assert.AreEqual(HttpStatusCode.BadRequest, (await h.Http.PostAsync(h.Base + "/api/settings/templates/preview", Json("""{"template":"<title>","kind":"nope"}"""))).StatusCode);
 		Assert.AreEqual(HttpStatusCode.BadRequest, (await h.Http.PostAsync(h.Base + "/api/settings/templates/preview", Json("""{"kind":"file"}"""))).StatusCode);
 		Assert.AreEqual(HttpStatusCode.NotFound, (await h.Http.PostAsync(h.Base + "/api/settings/templates/preview", Json("""{"template":"<title>","kind":"file","asin":"B0NOSUCH001"}"""))).StatusCode);
+	}
+
+	[TestMethod]
+	public async Task Template_preview_uses_the_draft_folder_template_without_saving_it()
+	{
+		await using var h = new Harness(api: true);
+		await h.WaitIdleAfterFirstCycle();
+		var saved = Configuration.Instance.FolderTemplate;
+		var sep = Path.DirectorySeparatorChar;
+
+		async Task<JsonElement> Preview(object body)
+		{
+			var response = await h.Http.PostAsync(h.Base + "/api/settings/templates/preview", Json(JsonSerializer.Serialize(body)));
+			Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+			return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+		}
+
+		foreach (var kind in new[] { "file", "chapterFile" })
+		{
+			var draft = await Preview(new { template = "<id> <ch#>", kind = kind == "file" ? "file" : "chapterFile", folderTemplate = "<account nickname>/<title short> [<id>]" });
+			var parts = draft.GetProperty("parts");
+			var folder = $"my account{sep}A Study in Scarlet [B06WLMWF2S]";
+			Assert.AreEqual(folder, parts.GetProperty("folder").GetString(), kind);
+			Assert.AreEqual("m4b", parts.GetProperty("extension").GetString());
+			StringAssert.EndsWith(parts.GetProperty("fileName").GetString(), ".m4b");
+			Assert.AreEqual(sep.ToString(), parts.GetProperty("separator").GetString());
+			Assert.AreEqual($"{parts.GetProperty("booksDir").GetString()}{sep}{folder}{sep}{parts.GetProperty("fileName").GetString()}", draft.GetProperty("preview").GetString());
+		}
+		Assert.AreEqual(saved, Configuration.Instance.FolderTemplate);
+
+		var old = await Preview(new { template = "<id>", kind = "file" });
+		var omitted = await Preview(new { template = "<id>", kind = "file", folderTemplate = (string?)null });
+		Assert.AreEqual(old.GetProperty("preview").GetString(), omitted.GetProperty("preview").GetString());
+		StringAssert.EndsWith(old.GetProperty("preview").GetString(), $"{sep}A Study in Scarlet [B06WLMWF2S]{sep}B06WLMWF2S.m4b");
+
+		foreach (var bad in new[] { "", "   ", "/abs/<title>" })
+		{
+			var result = await Preview(new { template = "<id>", kind = "file", folderTemplate = bad });
+			Assert.IsTrue(result.GetProperty("valid").GetBoolean(), bad);
+			Assert.AreEqual(0, result.GetProperty("errors").GetArrayLength(), bad);
+			Assert.AreEqual(JsonValueKind.Null, result.GetProperty("preview").ValueKind, bad);
+			Assert.AreEqual(JsonValueKind.Null, result.GetProperty("parts").GetProperty("folder").ValueKind, bad);
+			Assert.AreEqual("B06WLMWF2S.m4b", result.GetProperty("parts").GetProperty("fileName").GetString());
+		}
+
+		var title = await Preview(new { template = "<ch title>", kind = "chapterTitle", folderTemplate = "<id>" });
+		Assert.AreEqual(JsonValueKind.Null, title.GetProperty("parts").ValueKind);
+	}
+
+	[TestMethod]
+	public async Task Template_tags_cover_every_registered_tag_and_the_examples_render()
+	{
+		await using var h = new Harness(api: true);
+		await h.WaitIdleAfterFirstCycle();
+
+		using var doc = JsonDocument.Parse(await h.Http.GetStringAsync(h.Base + "/api/settings/templates/tags"));
+		var tags = doc.RootElement.GetProperty("tags").EnumerateArray().ToDictionary(t => t.GetProperty("name").GetString()!);
+		var registered = typeof(TemplateTags).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+			.Select(p => ((TemplateTags)p.GetValue(null)!).TagName);
+		CollectionAssert.AreEquivalent(registered.ToList(), tags.Keys.ToList());
+
+		string[] Kinds(string name) => tags[name].GetProperty("kinds").EnumerateArray().Select(k => k.GetString()!).ToArray();
+		CollectionAssert.AreEqual(new[] { "folder" }, Kinds("if podcastparent"));
+		CollectionAssert.AreEqual(new[] { "chapterFile", "chapterTitle" }, Kinds("ch title"));
+		CollectionAssert.AreEqual(new[] { "folder", "file", "chapterFile" }, Kinds("account nickname"));
+		Assert.AreEqual("account", tags["account nickname"].GetProperty("group").GetString());
+		Assert.AreEqual("conditional", tags["is"].GetProperty("group").GetString());
+		Assert.AreEqual("<is -><-is>", tags["is"].GetProperty("insert").GetString());
+
+		foreach (var example in doc.RootElement.GetProperty("examples").EnumerateArray())
+		{
+			var template = example.GetProperty("template").GetString()!;
+			var result = TemplatePreview.Render(Configuration.Instance, example.GetProperty("kind").GetString()!, template, null);
+			Assert.IsTrue(result.Valid, template);
+		}
+		var perAccount = TemplatePreview.Render(Configuration.Instance, "folder", "<is account nickname[=my account]->mine<-is><!is account nickname[=my account]->Books<-is>/<id>", null);
+		Assert.AreEqual($"mine{Path.DirectorySeparatorChar}B06WLMWF2S", perAccount.Parts!.Folder);
 	}
 
 	[TestMethod]

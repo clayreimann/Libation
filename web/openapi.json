@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Libation daemon API",
-    "version": "14.3.0-rc.2"
+    "version": "14.3.0-rc.3"
   },
   "servers": [
     {
@@ -2761,12 +2761,33 @@
         }
       }
     },
+    "/api/settings/templates/tags": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Every naming template tag with the templates that accept it, and worked examples of conditionals.",
+        "operationId": "getTemplateTags",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateTagsDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings/templates/preview": {
       "post": {
         "tags": [
           "settings"
         ],
-        "summary": "Checks a naming template and renders it as the app's template editor does, for the library book with the given asin or a sample book. kind is folder, file, chapterFile or chapterTitle. 200 with valid, errors, warnings and preview (null when invalid), 400 bad body, 404 unknown asin.",
+        "summary": "Checks a naming template and renders it as the app's template editor does, for the library book with the given asin or a sample book. kind is folder, file, chapterFile or chapterTitle. folderTemplate is an optional unsaved folder template for file and chapterFile previews (saved one when absent); nothing is saved. 200 with valid, errors, warnings, preview (null when invalid) and, for path kinds, parts; an invalid folderTemplate leaves valid true with preview and parts.folder null. 400 bad body, 404 unknown asin.",
         "operationId": "previewTemplate",
         "requestBody": {
           "content": {
@@ -7774,6 +7795,54 @@
           }
         }
       },
+      "TemplateExampleDto": {
+        "required": [
+          "title",
+          "template",
+          "kind"
+        ],
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      },
+      "TemplatePathPartsDto": {
+        "required": [
+          "booksDir",
+          "fileName",
+          "extension",
+          "separator"
+        ],
+        "type": "object",
+        "properties": {
+          "booksDir": {
+            "type": "string"
+          },
+          "folder": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "extension": {
+            "type": "string"
+          },
+          "separator": {
+            "type": "string"
+          }
+        }
+      },
       "TemplatePreviewDto": {
         "required": [
           "valid",
@@ -7802,6 +7871,16 @@
               "null",
               "string"
             ]
+          },
+          "parts": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TemplatePathPartsDto"
+              }
+            ]
           }
         }
       },
@@ -7825,6 +7904,67 @@
               "null",
               "string"
             ]
+          },
+          "folderTemplate": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "TemplateTagDto": {
+        "required": [
+          "name",
+          "syntax",
+          "insert",
+          "description",
+          "group",
+          "kinds"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "syntax": {
+            "type": "string"
+          },
+          "insert": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TemplateTagsDto": {
+        "required": [
+          "tags",
+          "examples"
+        ],
+        "type": "object",
+        "properties": {
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TemplateTagDto"
+            }
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TemplateExampleDto"
+            }
           }
         }
       },

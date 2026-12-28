@@ -1,66 +1,35 @@
-import { useEffect, useState } from "react";
-import { api } from "../api/client";
 import type { TemplatePreview } from "../api/types";
-import { TEMPLATE_KINDS } from "../settingsForm";
+import { TEMPLATE_LABELS, type TemplateKind } from "../namingPreview";
 
 interface Props {
-  id: keyof typeof TEMPLATE_KINDS;
-  label: string;
+  id: string;
+  kind: TemplateKind;
   value: string;
   error?: string;
-  /** Previews with this book instead of the daemon's sample. */
-  asin?: string;
+  preview?: TemplatePreview;
   onChange: (v: string) => void;
 }
 
-export function TemplateField({ id, label, value, error, asin, onChange }: Props) {
-  const [preview, setPreview] = useState<TemplatePreview | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!value.trim()) {
-      setPreview(null);
-      setFailed(null);
-      return;
-    }
-    const ctl = new AbortController();
-    const t = window.setTimeout(() => {
-      api.previewTemplate({ template: value, kind: TEMPLATE_KINDS[id], asin: asin ?? null }, ctl.signal).then(
-        (p) => {
-          setPreview(p);
-          setFailed(null);
-        },
-        (e: Error) => !ctl.signal.aborted && setFailed(e.message),
-      );
-    }, 350);
-    return () => {
-      window.clearTimeout(t);
-      ctl.abort();
-    };
-  }, [id, value, asin]);
-
+export function TemplateField({ id, kind, value, error, preview, onChange }: Props) {
+  const { marker, label } = TEMPLATE_LABELS[kind];
+  const checked = value.trim() ? preview : undefined;
   return (
     <div className="field wide">
-      <label htmlFor={id}>{label}</label>
-      <input id={id} type="text" value={value} spellCheck={false} aria-invalid={!!error} onChange={(e) => onChange(e.target.value)} />
+      <label htmlFor={id}>
+        <span className={`tpl-marker tpl-${kind}`}>{marker}</span> {label}
+      </label>
+      <input id={id} type="text" value={value} spellCheck={false} aria-invalid={!!error || checked?.valid === false} onChange={(e) => onChange(e.target.value)} />
       {error && (
         <div className="error small" role="alert">
           {error}
         </div>
       )}
-      {failed && <div className="error small">Preview unavailable: {failed}</div>}
-      {preview?.valid && preview.preview != null && (
-        <div className="small">
-          <span className="muted">Example: </span>
-          <code>{preview.preview}</code>
-        </div>
-      )}
-      {preview && !preview.valid && preview.errors.map((m) => (
+      {checked && !checked.valid && checked.errors.map((m) => (
         <div key={m} className="error small">
           {m}
         </div>
       ))}
-      {preview?.warnings.map((m) => (
+      {checked?.warnings.map((m) => (
         <div key={m} className="small warn-text">
           {m}
         </div>
