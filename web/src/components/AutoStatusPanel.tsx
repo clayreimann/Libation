@@ -3,11 +3,10 @@ import { api } from "../api/client";
 import type { AutoStatus } from "../api/types";
 
 /** The desktop's Visible Books > "Set 'Downloaded' status automatically": checks the shown books' files, then applies on confirmation. */
-export function AutoStatusPanel({ query, total, onApplied }: { query: string; total: number; onApplied: () => void }) {
+export function AutoStatusPanel({ asins, onApplied }: { asins: string[]; onApplied: () => void }) {
   const [setDownloaded, setSetDownloaded] = useState(true);
   const [setNotDownloaded, setSetNotDownloaded] = useState(false);
   const [found, setFound] = useState<AutoStatus | null>(null);
-  const [capped, setCapped] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
 
@@ -20,9 +19,7 @@ export function AutoStatusPanel({ query, total, onApplied }: { query: string; to
     setBusy(true);
     reset();
     try {
-      const res = await api.asins({ q: query, trash: false });
-      setCapped(res.asins.length < res.total ? `Only the first ${res.asins.length} of ${res.total} shown books were checked (API limit).` : null);
-      setFound(await api.autoStatus(res.asins, { setDownloaded, setNotDownloaded, apply: false }));
+      setFound(await api.autoStatus(asins, { setDownloaded, setNotDownloaded, apply: false }));
     } catch (e) {
       setMsg({ text: (e as Error).message, bad: true });
     } finally {
@@ -50,7 +47,7 @@ export function AutoStatusPanel({ query, total, onApplied }: { query: string; to
 
   return (
     <div className="auto-status">
-      <p className="muted small">Looks for each of the {total} shown books' audio files in the Books folder and sets the download status to match. Nothing changes until you apply.</p>
+      <p className="muted small">Looks for each of the {asins.length} shown books' audio files in the Books folder and sets the download status to match. Nothing changes until you apply.</p>
       <label className="menu-check">
         <input type="checkbox" checked={setDownloaded} onChange={(e) => { setSetDownloaded(e.target.checked); reset(); }} disabled={busy} />
         Mark books whose file is found as 'Downloaded'
@@ -61,7 +58,7 @@ export function AutoStatusPanel({ query, total, onApplied }: { query: string; to
       </label>
       <div className="row">
         {!found ? (
-          <button className="primary" onClick={() => void check()} disabled={busy || (!setDownloaded && !setNotDownloaded) || total === 0}>
+          <button className="primary" onClick={() => void check()} disabled={busy || (!setDownloaded && !setNotDownloaded) || asins.length === 0}>
             {busy ? "Checking..." : "Check files"}
           </button>
         ) : (
@@ -80,7 +77,6 @@ export function AutoStatusPanel({ query, total, onApplied }: { query: string; to
             : [found.toDownloaded.length > 0 && `${plural(found.toDownloaded.length)} to 'Downloaded'`, found.toNotDownloaded.length > 0 && `${plural(found.toNotDownloaded.length)} to 'Download pending'`].filter(Boolean).join(" and ") + "."}
         </p>
       )}
-      {capped && found && <p className="warn-text small">{capped}</p>}
       {msg && <p className={msg.bad ? "error small" : "muted small"}>{msg.text}</p>}
     </div>
   );

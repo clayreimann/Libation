@@ -71,7 +71,7 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   }
 }
 
-export async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function answer(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   const res = await send(path, {
     method,
     signal,
@@ -85,17 +85,33 @@ export async function request<T>(method: string, path: string, body?: unknown, s
     listeners.forEach((fn) => fn());
     throw new SignedOutError();
   }
-  const text = await res.text();
-  let json: unknown;
+  if (res.ok) return res;
+  const problem = parse(await res.text()) as ({ error?: string } & ApiErrorDetail) | undefined;
+  const message = problem?.error ?? (res.status === 401 ? "Unauthorized" : `${res.status} ${res.statusText}`);
+  throw new ApiError(res.status, message, { code: problem?.code, retryable: problem?.retryable, fields: problem?.fields });
+}
+
+function parse(text: string): unknown {
   try {
-    json = text ? JSON.parse(text) : undefined;
+    return text ? JSON.parse(text) : undefined;
   } catch {
-    json = undefined;
+    return undefined;
   }
-  if (!res.ok) {
-    const body = json as ({ error?: string } & ApiErrorDetail) | undefined;
-    const message = body?.error ?? (res.status === 401 ? "Unauthorized" : `${res.status} ${res.statusText}`);
-    throw new ApiError(res.status, message, { code: body?.code, retryable: body?.retryable, fields: body?.fields });
-  }
-  return json as T;
+}
+
+export async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  return parse(await (await answer(method, path, body, signal)).text()) as T;
+}
+
+/** Posts, and hands the file that comes back to the browser to save under the name the daemon gave it. */
+export async function download(path: string, body: unknown): Promise<void> {
+  const res = await answer("POST", path, body);
+  const name = /filename="?([^";]+)"?/i.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "download";
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  // Safari reads it after the click returns
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

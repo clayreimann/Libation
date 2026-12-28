@@ -104,6 +104,17 @@ public partial class ApiTests
 			return path;
 		}
 
+		public string ExportBooks(ExportFormat format, IReadOnlyList<string> asins, bool trash = false)
+		{
+			LastExportAsins = asins;
+			return ExportLibrary(format, null, trash);
+		}
+
+		public IReadOnlyList<string>? LastExportAsins;
+
+		public WholeLibraryDto Whole = new([Book("B000000001")], []);
+		public WholeLibraryDto GetWholeLibrary(bool trash = false) => trash ? new([], []) : Whole;
+
 		public string? LastExportPath;
 
 		public QuickFiltersDto Filters = new(false, []);
@@ -1040,6 +1051,52 @@ public partial class ApiTests
 		while (File.Exists(h.Data.LastExportPath) && DateTime.UtcNow < deadline)
 			await Task.Delay(20);
 		Assert.IsFalse(File.Exists(h.Data.LastExportPath), "the temp file is removed once streamed");
+	}
+
+	[TestMethod]
+	public async Task Export_takes_a_list_of_books()
+	{
+		await using var h = new Harness(api: true);
+		await h.WaitIdleAfterFirstCycle();
+		Task<HttpResponseMessage> Post(object body) => h.Http.PostAsync($"{h.Base}/api/library/export", new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json"));
+
+		var response = await Post(new { format = "csv", asins = new[] { "B2", "B1", "B2" }, trash = true });
+		Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+		StringAssert.StartsWith(response.Content.Headers.ContentDisposition?.FileName, "libation-trash-");
+		CollectionAssert.AreEqual(new[] { "B2", "B1" }, h.Data.LastExportAsins!.ToArray());
+		Assert.IsTrue(h.Data.LastFilter!.Value.Trash);
+
+		Assert.AreEqual(HttpStatusCode.BadRequest, (await Post(new { format = "pdf", asins = new[] { "B1" } })).StatusCode);
+		Assert.AreEqual(HttpStatusCode.BadRequest, (await Post(new { format = "csv" })).StatusCode);
+	}
+
+	[TestMethod]
+	public async Task Whole_library_is_sent_once_per_change()
+	{
+		await using var h = new Harness(api: true);
+		await h.WaitIdleAfterFirstCycle();
+		async Task<HttpResponseMessage> Get(string? tag)
+		{
+			var request = new HttpRequestMessage(HttpMethod.Get, h.Base + "/api/library/all");
+			if (tag is not null)
+				request.Headers.TryAddWithoutValidation("If-None-Match", tag);
+			return await h.Http.SendAsync(request);
+		}
+
+		var first = await Get(null);
+		Assert.AreEqual(HttpStatusCode.OK, first.StatusCode);
+		Assert.IsTrue(first.Headers.CacheControl!.NoCache);
+		using (var doc = JsonDocument.Parse(await first.Content.ReadAsStringAsync()))
+			Assert.AreEqual("B000000001", doc.RootElement.GetProperty("books")[0].GetProperty("asin").GetString());
+
+		var tag = first.Headers.ETag!.Tag;
+		Assert.AreEqual(HttpStatusCode.NotModified, (await Get(tag)).StatusCode);
+		Assert.AreEqual(HttpStatusCode.NotModified, (await Get("W/" + tag)).StatusCode, "nginx marks the tag weak when it compresses");
+
+		h.Data.Whole = h.Data.Whole with { Books = [] };
+		var changed = await Get(tag);
+		Assert.AreEqual(HttpStatusCode.OK, changed.StatusCode);
+		Assert.AreNotEqual(tag, changed.Headers.ETag!.Tag);
 	}
 
 	[TestMethod]

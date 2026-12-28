@@ -72,6 +72,14 @@ public class FieldNameAsValueTests
 	public void a_field_can_be_searched_for_a_word_that_names_another_field(string query)
 		=> search(query).Should().BeEquivalentTo([TITLED_ABSENT]);
 
+	/// <summary>Quoted words are text, wherever in the quotes the field's name is.</summary>
+	[TestMethod]
+	public void a_phrase_can_hold_a_field_name_after_its_first_word()
+	{
+		new SearchEngine(indexDirectory).CreateNewIndex([.. library, book("B0PHRASE001", "Long Absent King")]);
+		search("title:\"Long Absent King\"").Should().BeEquivalentTo(["B0PHRASE001"]);
+	}
+
 	/// <summary>The flag still works as a bare keyword, and still ignores what the titles say.</summary>
 	[TestMethod]
 	public void the_bare_keyword_still_means_the_field()

@@ -24,5 +24,3 @@ export function groupPodcasts(items: readonly Book[], parents: readonly Book[]):
   }
   return rows;
 }
-
-export const needsParents = (items: readonly Book[]): boolean => items.some((b) => b.parentAsin);

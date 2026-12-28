@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Book } from "./api/types";
-import { groupPodcasts, needsParents } from "./podcasts";
+import { groupPodcasts } from "./podcasts";
 
 const book = (asin: string, parentAsin: string | null = null): Book => ({ asin, parentAsin }) as Book;
 
@@ -24,12 +24,5 @@ describe("groupPodcasts", () => {
 
   it("is a no-op without parents", () => {
     expect(groupPodcasts([book("A"), book("B")], [])).toHaveLength(2);
-  });
-});
-
-describe("needsParents", () => {
-  it("is true only when some item is an episode", () => {
-    expect(needsParents([book("A"), book("E", "P")])).toBe(true);
-    expect(needsParents([book("A")])).toBe(false);
   });
 });

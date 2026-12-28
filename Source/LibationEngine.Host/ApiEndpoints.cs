@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using AppScaffolding;
 using DataLayer;
@@ -6,6 +7,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace LibationEngine.Host;
 
@@ -58,7 +60,7 @@ public static class ApiEndpoints
 						schema.Enum = values.Select(v => (System.Text.Json.Nodes.JsonNode)System.Text.Json.Nodes.JsonValue.Create(v)!).ToList();
 				foreach (var (status, response) in operation.Responses?.ToList() ?? [])
 					foreach (var (contentType, media) in response.Content ?? new Dictionary<string, Microsoft.OpenApi.OpenApiMediaType>())
-						if (contentType == "image/jpeg" || contentType.StartsWith("audio/", StringComparison.Ordinal) || operation.OperationId == ExportOperation && status == "200"
+						if (contentType == "image/jpeg" || contentType.StartsWith("audio/", StringComparison.Ordinal) || operation.OperationId is ExportOperation or ExportBooksOperation && status == "200"
 							|| operation.OperationId == BookmarksOperation && contentType is "text/csv" or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 							media.Schema = new Microsoft.OpenApi.OpenApiSchema { Type = Microsoft.OpenApi.JsonSchemaType.String, Format = "binary" };
 				return Task.CompletedTask;
@@ -134,7 +136,13 @@ public static class ApiEndpoints
 		["AccountDto.Credentials"] = [CredentialKinds.Modern, CredentialKinds.Legacy, CredentialKinds.None]
 	};
 
-	private const string ExportOperation = "exportLibrary";
+	private const string ExportOperation = "exportLibrary", ExportBooksOperation = "exportBooks";
+
+	private static IResult ExportFile(string path, (string ContentType, string Extension) type, bool trash)
+	{
+		var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.DeleteOnClose | FileOptions.SequentialScan);
+		return Results.File(stream, type.ContentType, $"libation-{(trash ? "trash" : "library")}-{DateTime.Now:yyyyMMdd}.{type.Extension}");
+	}
 	private const string BookmarksOperation = "getBookBookmarks";
 
 	private static readonly Dictionary<string, (string ContentType, string Extension)> ExportFormats = new(StringComparer.OrdinalIgnoreCase)
@@ -361,6 +369,21 @@ public static class ApiEndpoints
 			.Produces<LibraryPageDto>(StatusCodes.Status200OK)
 			.Produces<ErrorDto>(StatusCodes.Status400BadRequest);
 
+		api.MapGet("/library/all", (bool? trash, HttpContext http, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json) =>
+		{
+			var body = JsonSerializer.SerializeToUtf8Bytes(data.GetWholeLibrary(trash ?? false), json.Value.SerializerOptions);
+			var tag = $"\"{Convert.ToHexString(SHA256.HashData(body).AsSpan(0, 16))}\"";
+			http.Response.Headers.ETag = tag;
+			// kept by the browser, but asked about every time
+			http.Response.Headers.CacheControl = "private, no-cache";
+			// weak comparison: a proxy that compresses the response marks its tag as weak
+			return http.Request.GetTypedHeaders().IfNoneMatch.Any(t => t.Tag == tag)
+				? Results.StatusCode(StatusCodes.Status304NotModified)
+				: Results.Bytes(body, "application/json; charset=utf-8");
+		}).WithSummary("The whole library in one response, for a client that filters, sorts and pages by itself: books in no particular order, and podcast parent rows apart. trash=true for the trash. Sends an ETag, and 304 when If-None-Match names it.")
+			.WithName("getWholeLibrary").WithTags("library")
+			.Produces<WholeLibraryDto>(StatusCodes.Status200OK);
+
 		api.MapGet("/library/asins", (string? q, bool? trash) =>
 		{
 			try
@@ -392,10 +415,28 @@ public static class ApiEndpoints
 				return Error(ex.Message, StatusCodes.Status400BadRequest);
 			}
 
-			var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.DeleteOnClose | FileOptions.SequentialScan);
-			return Results.File(stream, type.ContentType, $"libation-{(trash == true ? "trash" : "library")}-{DateTime.Now:yyyyMMdd}.{type.Extension}");
+			return ExportFile(path, type, trash ?? false);
 		}).WithSummary("Downloads the library as csv, xlsx or json, the same export as the desktop and the CLI, newest first. q (Lucene filter syntax) and trash filter as in /library. 400 bad format or query.")
 			.WithName(ExportOperation).WithTags("library")
+			.Produces<byte[]>(StatusCodes.Status200OK, "text/csv", ExportFormats["xlsx"].ContentType, "application/json")
+			.Produces<ErrorDto>(StatusCodes.Status400BadRequest);
+
+		api.MapPost("/library/export", (ExportRequest? body) =>
+		{
+			var wanted = body?.Format?.Trim() ?? "";
+			if (!ExportFormats.TryGetValue(wanted, out var type))
+				return Error("format must be csv, xlsx or json.", StatusCodes.Status400BadRequest);
+			if (body?.Asins is null)
+				return Error("asins is required.", StatusCodes.Status400BadRequest);
+			var asins = Distinct(body.Asins);
+			if (asins.Count > LibraryPaging.MaxAsins)
+				return Error($"At most {LibraryPaging.MaxAsins} asins per request.", StatusCodes.Status400BadRequest);
+
+			var trash = body.Trash ?? false;
+			return ExportFile(data.ExportBooks(Enum.Parse<ExportFormat>(wanted, ignoreCase: true), asins, trash), type, trash);
+		}).WithSummary("Downloads these books as csv, xlsx or json, in the order given. trash=true looks them up in the trash. Unknown ASINs are left out. 400 bad format, no asins or over 50000.")
+			.WithName(ExportBooksOperation).WithTags("library")
+			.Accepts<ExportRequest>("application/json")
 			.Produces<byte[]>(StatusCodes.Status200OK, "text/csv", ExportFormats["xlsx"].ContentType, "application/json")
 			.Produces<ErrorDto>(StatusCodes.Status400BadRequest);
 

@@ -305,79 +305,50 @@ public class SearchEngine
 		return doc;
 	}
 
-	// update single document entry
-	// all fields, including 'tags' are case-specific
-	public void UpdateTags(string productId, string tags) => updateAnalyzedField(productId, TAGS, tags);
+	/// <summary>Every rule whose value comes from what the user, or a download, did to the book.</summary>
+	private static readonly IndexRule[] userDefinedRules =
+	[
+		.. new[] { TAGS, "IsRated", "IsLiberated", "LiberatedError", nameof(UserDefinedItem.IsFinished), "UserRating", nameof(UserDefinedItem.LastDownloaded), "Codec", "Bitrate", "SampleRate" }
+			.Select(name => FieldIndexRules.GetRuleByFieldName(name) ?? throw new InvalidOperationException($"No index rule for {name}"))
+	];
 
-	// all fields are case-specific
-	private void updateAnalyzedField(string productId, string fieldName, string newValue)
-		=> updateDocument(
-			productId,
-			d =>
-			{
-				d.RemoveField(fieldName.ToLower());
-				d.AddAnalyzed(fieldName, newValue);
-			});
-
-	// update single document entry
-	public void UpdateLiberatedStatus(LibraryBook book)
-		=> updateDocument(
-			book.Book.AudibleProductId,
-			d =>
-			{
-				if (FieldIndexRules.GetRuleByFieldName("IsLiberated") is { } lib)
-				{
-					d.RemoveRule(lib);
-					d.AddIndexRule(lib, book);
-				}
-				if (FieldIndexRules.GetRuleByFieldName("LiberatedError") is { } libError)
-				{
-					d.RemoveRule(libError);
-					d.AddIndexRule(libError, book);
-				}
-				if (FieldIndexRules.GetRuleByFieldName(nameof(UserDefinedItem.LastDownloaded)) is { } lastDl)
-				{
-					d.RemoveRule(lastDl);
-					d.AddIndexRule(lastDl, book);
-				}
-			});
-
-	public void UpdateUserRatings(LibraryBook book)
-		=> updateDocument(
-			book.Book.AudibleProductId,
-			d =>
-		{
-			if (FieldIndexRules.GetRuleByFieldName("UserRating") is { } rating)
-			{
-				d.RemoveRule(rating);
-				d.AddIndexRule(rating, book);
-			}
-		});
-
-	private void updateDocument(string productId, Action<Document> action)
+	/// <summary>
+	/// Updates tags, statuses, ratings and download details of many books with one writer, which is far cheaper
+	/// than a full re-index. Books that are not in the index are skipped.
+	/// </summary>
+	public void UpdateUserDefinedItems(IReadOnlyCollection<LibraryBook> books)
 	{
-		var productTerm = new Term(_ID_, productId);
+		if (books.Count == 0)
+			return;
 
 		using var index = getIndex();
-
-		// get existing document
 		using var searcher = new IndexSearcher(index);
-		var query = new TermQuery(productTerm);
-		var docs = searcher.Search(query, 1);
-		var scoreDoc = docs.ScoreDocs.SingleOrDefault();
-		if (scoreDoc is null)
-			return;
-		var document = searcher.Doc(scoreDoc.Doc);
-
-		// perform update
-		action(document);
-
-		// update index
-		var createNewIndex = false;
 		using var analyzer = new StandardAnalyzer(Version);
-		using var ixWriter = new IndexWriter(index, analyzer, createNewIndex, IndexWriter.MaxFieldLength.UNLIMITED);
-		ixWriter.UpdateDocument(productTerm, document, analyzer);
+		using var ixWriter = new IndexWriter(index, analyzer, create: false, IndexWriter.MaxFieldLength.UNLIMITED);
+
+		foreach (var book in books)
+		{
+			var productTerm = new Term(_ID_, book.Book.AudibleProductId);
+			if (searcher.Search(new TermQuery(productTerm), 1).ScoreDocs is not [var hit, ..])
+				continue;
+
+			var document = searcher.Doc(hit.Doc);
+			foreach (var rule in userDefinedRules)
+			{
+				document.RemoveRule(rule);
+				document.AddIndexRule(rule, book);
+			}
+
+			// every field is stored, so the default field can be put together again without the rest of the book
+			document.RemoveFields(ALL);
+			document.AddAnalyzed(ALL, string.Join(' ', FieldIndexRules.Select(rule => storedValue(document, rule)).OfType<string>()));
+
+			ixWriter.UpdateDocument(productTerm, document, analyzer);
+		}
 	}
+
+	private static string? storedValue(Document document, IndexRule rule)
+		=> document.Get(rule.FieldType is FieldType.Raw ? rule.FieldNames[0] : rule.FieldNames[0].ToLowerInvariant());
 	#endregion
 
 	// the workaround which allows displaying all books when query is empty

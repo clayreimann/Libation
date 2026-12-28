@@ -83,12 +83,40 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 		return new(books.Count, asins);
 	}
 
-	public string ExportLibrary(ExportFormat format, string? query = null, bool trash = false)
+	public WholeLibraryDto GetWholeLibrary(bool trash = false)
 	{
-		var books = Matching(query, trash)
+		var all = trash ? DbContexts.GetDeletedLibraryBooks() : LibraryCache.Get().WithParents;
+		var partial = AudibleFileStorage.AaxcExistsSnapshot();
+		var books = new List<BookDto>();
+		var parents = new List<BookDto>();
+		foreach (var lb in all)
+		{
+			var dto = ToDto(lb, partial);
+			if (dto.IsPodcastParent)
+				parents.Add(dto);
+			// a trashed parent is a row of its own too
+			if (trash ? lb.IsDeleted : !dto.IsPodcastParent)
+				books.Add(dto);
+		}
+		return new(books, parents);
+	}
+
+	public string ExportLibrary(ExportFormat format, string? query = null, bool trash = false)
+		=> Export(format, Matching(query, trash)
 			.OrderByDescending(lb => lb.DateAdded)
 			.ThenBy(lb => lb.Book.AudibleProductId, StringComparer.Ordinal)
-			.ToList();
+			.ToList());
+
+	public string ExportBooks(ExportFormat format, IReadOnlyList<string> asins, bool trash = false)
+	{
+		var byAsin = Matching(null, trash)
+			.GroupBy(lb => lb.Book.AudibleProductId, StringComparer.OrdinalIgnoreCase)
+			.ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+		return Export(format, asins.Select(byAsin.GetValueOrDefault).OfType<LibraryBook>().ToList());
+	}
+
+	private static string Export(ExportFormat format, List<LibraryBook> books)
+	{
 		var path = Path.Combine(Path.GetTempPath(), $"libation-export-{Guid.NewGuid():N}.{format.ToString().ToLowerInvariant()}");
 		try
 		{

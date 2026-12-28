@@ -1,7 +1,6 @@
-import { request } from "./http";
-import type { SortState } from "../sort";
+import { download, request } from "./http";
 import { BULK_MAX, runChunked, type BulkSummary, type ChunkOptions } from "../bulk";
-import type { AutoStatus, Activity, ActivityKind, DaemonLog, LogLevel, Account, AudioFile, Chapter, AccountPatch, AbsLibrary, AbsTest, AbsTestRequest, AsinList, BulkResult, Book, BookDetail, CancelJob, DecisionRequest, FinishedJob, JobLog, LibraryPage, LoginStart, Bookmark, BookProgress, ProgressPush, InactiveScan, RemoveFromAudible, LoginStartRequest, MoveTo, QualityApply, QualityScan, QueueJob, RatingRequest, SeriesGroup, QuickFilters, Queue, LocateScan, Settings, SettingsPatch, Stats, Status, TemplatePreview, TemplatePreviewRequest, TemplateTags } from "./types";
+import type { AutoStatus, Activity, ActivityKind, DaemonLog, LogLevel, Account, AudioFile, Chapter, AccountPatch, AbsLibrary, AbsTest, AbsTestRequest, AsinList, BulkResult, Book, BookDetail, CancelJob, DecisionRequest, FinishedJob, JobLog, LoginStart, Bookmark, BookProgress, ProgressPush, InactiveScan, RemoveFromAudible, LoginStartRequest, MoveTo, QualityApply, QualityScan, QueueJob, RatingRequest, SeriesGroup, QuickFilters, Queue, LocateScan, Settings, SettingsPatch, Stats, Status, TemplatePreview, TemplatePreviewRequest, TemplateTags, WholeLibrary } from "./types";
 
 export { ApiError, type ApiErrorDetail } from "./http";
 
@@ -43,34 +42,14 @@ export const api = {
   absLibraries: () => request<AbsLibrary[]>("GET", "/api/audiobookshelf/libraries"),
   absUpload: (asins: string[]) => request<BulkResult>("POST", "/api/audiobookshelf/upload", { asins }),
   queue: (signal?: AbortSignal) => request<Queue>("GET", "/api/queue", undefined, signal),
-  library: (params: { offset: number; limit: number; q: string; trash: boolean; sort?: SortState | null }, signal?: AbortSignal) => {
-    const qs = new URLSearchParams({ offset: String(params.offset), limit: String(params.limit) });
-    if (params.q.trim()) qs.set("q", params.q.trim());
-    if (params.trash) qs.set("trash", "true");
-    if (params.sort) {
-      qs.set("sort", params.sort.key);
-      qs.set("dir", params.sort.dir);
-    }
-    return request<LibraryPage>("GET", `/api/library?${qs}`, undefined, signal);
-  },
+  wholeLibrary: (trash: boolean) => request<WholeLibrary>("GET", `/api/library/all${trash ? "?trash=true" : ""}`),
   asins: (params: { q: string; trash: boolean }, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     if (params.q.trim()) qs.set("q", params.q.trim());
     if (params.trash) qs.set("trash", "true");
     return request<AsinList>("GET", `/api/library/asins?${qs}`, undefined, signal);
   },
-  podcasts: (params: { q: string; trash: boolean }, signal?: AbortSignal) => {
-    const qs = new URLSearchParams();
-    if (params.q.trim()) qs.set("q", params.q.trim());
-    if (params.trash) qs.set("trash", "true");
-    return request<Book[]>("GET", `/api/library/podcasts?${qs}`, undefined, signal);
-  },
-  exportUrl: (format: ExportFormat, params: { q: string; trash: boolean }) => {
-    const qs = new URLSearchParams({ format });
-    if (params.q.trim()) qs.set("q", params.q.trim());
-    if (params.trash) qs.set("trash", "true");
-    return `/api/library/export?${qs}`;
-  },
+  exportBooks: (format: ExportFormat, asins: string[], trash: boolean) => download("/api/library/export", { format, asins, trash }),
   quickFilters: () => request<QuickFilters>("GET", "/api/quick-filters"),
   putQuickFilters: (body: QuickFilters) => request<QuickFilters>("PUT", "/api/quick-filters", body),
   stats: (signal?: AbortSignal) => request<Stats>("GET", "/api/library/stats", undefined, signal),

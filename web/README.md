@@ -19,7 +19,9 @@ npm run gen:api                                      # types from openapi.json
 
 - The address holds the scope, search, sort and page, so Back, reload and bookmarks return to the same list.
 - In the library, `/` focuses the search, the up and down arrows move between books, Enter opens one and Space selects it.
-- Visited pages and the next one are kept in memory (`queryCache.ts`). Events from the daemon update or drop them, and a kept page over a minute old is checked again when shown.
+- The whole library is loaded once and kept in memory (`libraryStore.ts`); scopes, sorting, paging and plain words need no request (`localFilter.ts`). Events from the daemon update single books or read it again, which costs little when nothing changed (`ETag`).
+- Plain words match the start of any word, and all of them must match. Anything with search syntax (fields, quotes, brackets, `*`, OR, NOT, a yes/no field name) is sent to the daemon's search, which matches whole words, and its answer is combined with the plain words. The API's own `q` is unchanged: there, plain words match whole words and any of them is enough.
+- Select all, export, liberate shown and set status from files act on exactly the listed books.
 - When an auth proxy's sign-in runs out, `/api` answers with a redirect or a login page instead of JSON (`api/http.ts`). The UI then reloads, which signs in again and returns to the same list. It asks first when the player is open, on Settings or Accounts, while something is being typed, or if it reloaded within the last five minutes.
 
 ## Image

@@ -252,13 +252,19 @@ ul.plain { list-style: none; margin: 0; padding: 0; }
 .library-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
 .toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
-.searchbox { flex: 1; min-width: 120px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; height: 34px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--raised); color: var(--muted); }
+.searchbox { position: relative; flex: 1; min-width: 120px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; height: 34px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--raised); color: var(--muted); }
 .searchbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .searchbox.invalid { border-color: var(--bad); }
 .searchbox input { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0; min-height: 0; box-shadow: none !important; }
 .searchbox input::-webkit-search-cancel-button { display: none; }
 .searchbox .clear { background: var(--faint); color: var(--bg); width: 16px; height: 16px; min-height: 0; padding: 0; border-radius: 50%; }
 .searchbox .clear .icon { width: 10px; height: 10px; }
+.suggestions { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; right: 0; max-width: 560px; max-height: min(60vh, 420px); overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--raised); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); }
+.suggestions li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: 5px; cursor: pointer; }
+.suggestions li:hover { background: var(--hover); }
+.suggestions li.active { background: var(--accent-soft); }
+.s-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s-detail { flex: none; color: var(--muted); font-size: 12px; }
 .toolbar > .popover:not(.icon-pop) > button { background: transparent; color: var(--accent); padding: 6px 8px; }
 .toolbar > .popover:not(.icon-pop) > button:hover { background: var(--hover); }
 .tool-actions { display: flex; gap: 8px; }

@@ -109,6 +109,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The whole library in one response, for a client that filters, sorts and pages by itself: books in no particular order, and podcast parent rows apart. trash=true for the trash. Sends an ETag, and 304 when If-None-Match names it. */
+        get: operations["getWholeLibrary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/asins": {
         parameters: {
             query?: never;
@@ -136,7 +153,8 @@ export interface paths {
         /** Downloads the library as csv, xlsx or json, the same export as the desktop and the CLI, newest first. q (Lucene filter syntax) and trash filter as in /library. 400 bad format or query. */
         get: operations["exportLibrary"];
         put?: never;
-        post?: never;
+        /** Downloads these books as csv, xlsx or json, in the order given. trash=true looks them up in the trash. Unknown ASINs are left out. 400 bad format, no asins or over 50000. */
+        post: operations["exportBooks"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1575,6 +1593,11 @@ export interface components {
             code?: null | string;
             retryable?: null | boolean;
         };
+        ExportRequest: {
+            format?: null | string;
+            asins?: null | string[];
+            trash?: null | boolean;
+        };
         FieldErrorsDto: {
             error: string;
             fields: {
@@ -2121,6 +2144,10 @@ export interface components {
             /** Format: int64 */
             requiredBytes: number | string;
         };
+        WholeLibraryDto: {
+            books: components["schemas"]["BookDto"][];
+            parents: components["schemas"]["BookDto"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -2494,6 +2521,28 @@ export interface operations {
             };
         };
     };
+    getWholeLibrary: {
+        parameters: {
+            query?: {
+                trash?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WholeLibraryDto"];
+                };
+            };
+        };
+    };
     getLibraryAsins: {
         parameters: {
             query?: {
@@ -2538,6 +2587,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                    "application/json": string;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+        };
+    };
+    exportBooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["ExportRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {

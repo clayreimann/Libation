@@ -1,16 +1,14 @@
-import { countQueries } from "./filters";
-
 /** Sidebar scopes, the web counterpart of the desktop app's LibraryScope. */
 export const scopes = [
-  { id: "all", label: "All books", group: "library", query: "" },
-  { id: "not-downloaded", label: "Not downloaded", group: "library", query: countQueries.notLiberated },
-  { id: "downloaded", label: "Downloaded", group: "library", query: countQueries.liberated },
-  { id: "needs-attention", label: "Needs attention", group: "library", query: countQueries.error },
-  { id: "unavailable", label: "Unavailable", group: "library", query: countQueries.unavailable },
-  { id: "series", label: "Series", group: "browse", query: "IsInSeries" },
-  { id: "podcasts", label: "Podcasts", group: "browse", query: "Episode" },
-  { id: "plus", label: "Audible Plus", group: "browse", query: "IsAudiblePlus" },
-  { id: "trash", label: "Trash", group: "other", query: "" },
+  { id: "all", label: "All books", group: "library" },
+  { id: "not-downloaded", label: "Not downloaded", group: "library" },
+  { id: "downloaded", label: "Downloaded", group: "library" },
+  { id: "needs-attention", label: "Needs attention", group: "library" },
+  { id: "unavailable", label: "Unavailable", group: "library" },
+  { id: "series", label: "Series", group: "browse" },
+  { id: "podcasts", label: "Podcasts", group: "browse" },
+  { id: "plus", label: "Audible Plus", group: "browse" },
+  { id: "trash", label: "Trash", group: "other" },
 ] as const;
 
 export type Scope = (typeof scopes)[number]["id"];
@@ -36,11 +34,3 @@ export function routeHref(r: Partial<Route>): string {
 }
 
 export const scopeLabel = (s: Scope): string => scopes.find((x) => x.id === s)!.label;
-
-/** The scope's query ANDed with what the user typed; either may be empty. */
-export function scopedQuery(scope: Scope, typed: string): string {
-  const base = scopes.find((s) => s.id === scope)!.query;
-  const t = typed.trim();
-  if (!base) return t;
-  return t ? `(${base}) AND (${t})` : base;
-}

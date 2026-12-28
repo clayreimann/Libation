@@ -80,6 +80,62 @@ public class LibraryCacheTests
 	}
 
 	[TestMethod]
+	public async Task Whole_library_lists_parents_apart_and_the_trash_by_itself()
+	{
+		AddBook("B0PARENT001", ContentType.Parent);
+		AddBook("B0TRASHED01");
+		await data.SetTrash("B0TRASHED01", true);
+
+		var library = data.GetWholeLibrary();
+		CollectionAssert.AreEqual(new[] { "B0FIRST0001" }, library.Books.Select(b => b.Asin).ToArray());
+		CollectionAssert.AreEqual(new[] { "B0PARENT001" }, library.Parents.Select(b => b.Asin).ToArray());
+
+		var trash = data.GetWholeLibrary(trash: true);
+		CollectionAssert.AreEqual(new[] { "B0TRASHED01" }, trash.Books.Select(b => b.Asin).ToArray());
+		CollectionAssert.AreEqual(new[] { "B0PARENT001" }, trash.Parents.Select(b => b.Asin).ToArray());
+	}
+
+	[TestMethod]
+	public void Export_keeps_the_given_order_and_skips_unknown_books()
+	{
+		AddBook("B0SECOND002");
+		var path = data.ExportBooks(ExportFormat.Json, ["B0SECOND002", "B0NOSUCH", "B0FIRST0001"]);
+		var text = File.ReadAllText(path);
+		File.Delete(path);
+
+		Assert.IsGreaterThan(0, text.IndexOf("B0SECOND002", StringComparison.Ordinal));
+		Assert.IsGreaterThan(text.IndexOf("B0SECOND002", StringComparison.Ordinal), text.IndexOf("B0FIRST0001", StringComparison.Ordinal));
+	}
+
+	[TestMethod]
+	public async Task Bulk_edits_are_searchable_at_once_without_a_full_reindex()
+	{
+		string[] asins = [.. Enumerable.Range(1, 40).Select(i => $"B0BULK{i:0000}")];
+		foreach (var asin in asins)
+			AddBook(asin);
+		SearchEngineCommands.FullReIndex();
+
+		// what the app's startup does
+		EventHandler<IEnumerable<LibraryBook>> index = (_, books) => SearchEngineCommands.OnBookUserDefinedItemCommitted(books);
+		LibraryCommands.BookUserDefinedItemCommitted += index;
+		try
+		{
+			await data.BulkSetTags(asins, new TagEdit("shelved", null, null));
+			await data.BulkSetBookStatus(asins, LiberatedStatus.Liberated);
+		}
+		finally
+		{
+			LibraryCommands.BookUserDefinedItemCommitted -= index;
+		}
+
+		Assert.AreEqual(40, data.GetLibraryAsins("tags:shelved").Total);
+		Assert.AreEqual(40, data.GetLibraryAsins("shelved").Total, "found without naming the field");
+		Assert.AreEqual(40, data.GetLibraryAsins("IsLiberated").Total);
+		Assert.AreEqual(1, data.GetLibraryAsins("-IsLiberated").Total);
+		Assert.AreEqual(1, data.GetLibraryAsins("title:B0BULK0007").Total, "the rest of the book is kept");
+	}
+
+	[TestMethod]
 	public void Podcast_parents_are_kept_apart_from_books()
 	{
 		AddBook("B0PARENT001", ContentType.Parent);

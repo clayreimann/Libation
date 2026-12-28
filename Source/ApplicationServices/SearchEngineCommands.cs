@@ -141,20 +141,8 @@ public static class SearchEngineCommands
 
 	public static void UpdateBooks(IEnumerable<LibraryBook> books)
 	{
-		// Semi-arbitrary. At some point it's more worth it to do a full re-index than to do one offs.
-		// I did not benchmark before choosing the number here
-		if (books.Count() > 15)
-		{
-			if (DeferFullReIndex)
-				ReIndexSoon();
-			else
-				FullReIndex();
-		}
-		else
-		{
-			foreach (var book in books)
-				UpdateUserDefinedItems(book);
-		}
+		var changed = books.ToList();
+		performSafeCommand(e => e.UpdateUserDefinedItems(changed));
 	}
 
 	/// <summary>Coalesces full rebuilds into one background run so a bulk change returns without waiting for it.</summary>
@@ -192,14 +180,6 @@ public static class SearchEngineCommands
 	public static void FullReIndex() => performSafeCommand(e => fullReIndex(e));
 	public static void FullReIndex(List<LibraryBook> libraryBooks)
 		=> performSafeCommand(se => fullReIndex(se, libraryBooks.WithoutParents()));
-
-	internal static void UpdateUserDefinedItems(LibraryBook book) => performSafeCommand(e =>
-		{
-			e.UpdateLiberatedStatus(book);
-			e.UpdateTags(book.Book.AudibleProductId, book.Book.UserDefinedItem.Tags);
-			e.UpdateUserRatings(book);
-		}
-	);
 
 	private static void performSafeCommand(Action<SearchEngine> action)
 	{

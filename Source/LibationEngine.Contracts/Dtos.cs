@@ -107,6 +107,12 @@ public sealed record BackupCountsDto(
 
 public sealed record LibraryPageDto(int Total, int Offset, int Limit, IReadOnlyList<BookDto> Items);
 
+/// <summary>Books has no particular order. Parents are podcast parent rows, listed apart as they are not books.</summary>
+public sealed record WholeLibraryDto(IReadOnlyList<BookDto> Books, IReadOnlyList<BookDto> Parents);
+
+/// <summary>Asins are exported in the order given.</summary>
+public sealed record ExportRequest(string? Format, IReadOnlyList<string>? Asins, bool? Trash = null);
+
 /// <summary>Total counts every match; Asins is capped at 50000.</summary>
 public sealed record LibraryAsinsDto(int Total, IReadOnlyList<string> Asins);
 
