@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { addFilter, label, moveFilter, removeFilter, updateFilter } from "../quickFilters";
+import { addFilter, isSaved, label, moveFilter, removeFilter, updateFilter } from "../quickFilters";
 import type { useQuickFilters } from "../useQuickFilters";
 import { Popover } from "./Popover";
 
@@ -91,7 +91,7 @@ export function QuickFilters({ current, qf, onApply, label: trigger = "Quick fil
             Apply the first filter when the library loads
           </label>
           <div className="qf-foot">
-            <button onClick={() => set(addFilter(filters, current))} disabled={!draft || !current.trim() || filters.some((f) => f.filter === current.trim())}>
+            <button onClick={() => set(addFilter(filters, current))} disabled={!draft || !current.trim() || isSaved(filters, current)}>
               Add current search
             </button>
             <button onClick={() => setEditing((e) => !e)} disabled={filters.length === 0}>

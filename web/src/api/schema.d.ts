@@ -1317,12 +1317,8 @@ export interface components {
         };
         BookDetailDto: {
             description?: null | string;
-            publisher?: null | string;
             language?: null | string;
             copyright?: null | string;
-            isAbridged: boolean;
-            /** Format: date-time */
-            datePublished?: null | string;
             categoryLadders: string[][];
             audioFileExists: boolean;
             asin: string;
@@ -1362,6 +1358,12 @@ export interface components {
             absentFromLastScan: boolean;
             partialDownload: boolean;
             isPodcastParent: boolean;
+            publisher?: null | string;
+            isAbridged: boolean;
+            /** Format: date-time */
+            datePublished?: null | string;
+            isFinished: boolean;
+            allCategories: string[];
         };
         BookDto: {
             asin: string;
@@ -1401,6 +1403,12 @@ export interface components {
             absentFromLastScan: boolean;
             partialDownload: boolean;
             isPodcastParent: boolean;
+            publisher?: null | string;
+            isAbridged: boolean;
+            /** Format: date-time */
+            datePublished?: null | string;
+            isFinished: boolean;
+            allCategories: string[];
         };
         BookFinished: {
             jobId: string;

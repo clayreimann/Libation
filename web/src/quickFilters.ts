@@ -1,4 +1,5 @@
 import type { QuickFilter, QuickFilters } from "./api/types";
+import { explicit, sameSearch } from "./query";
 
 const LEGACY_KEY = "libation.quickFilters";
 
@@ -44,9 +45,12 @@ export function defaultQuery(qf: QuickFilters | null): string {
   return qf?.useDefault && qf.filters[0] ? qf.filters[0].filter : "";
 }
 
+export const isSaved = (filters: readonly QuickFilter[], q: string): boolean => filters.some((f) => sameSearch(f.filter, q));
+
+/** Saved so that it means the same in the desktop app, which shares these filters. */
 export function addFilter(filters: readonly QuickFilter[], q: string): QuickFilter[] {
-  const t = q.trim();
-  return !t || filters.some((f) => f.filter === t) ? [...filters] : [...filters, { filter: t }];
+  const t = explicit(q);
+  return !t || isSaved(filters, q) ? [...filters] : [...filters, { filter: t }];
 }
 
 export function removeFilter(filters: readonly QuickFilter[], index: number): QuickFilter[] {

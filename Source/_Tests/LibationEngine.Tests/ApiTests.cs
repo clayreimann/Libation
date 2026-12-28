@@ -388,7 +388,7 @@ public partial class ApiTests
 
 		private static BookDto Book(string asin)
 			=> new(asin, "Title", null, ["Author"], ["Narrator"], [], 60, "NotLiberated", null, DateTime.UnixEpoch, "a@example.com", "us", "Product", false, "", false,
-				["Mystery"], new(4.5f, 4f, 5f), new(0, 0, 0), false, false, null, null, null, null, false, "PIC1", null, false, false, false);
+				["Mystery"], new(4.5f, 4f, 5f), new(0, 0, 0), false, false, null, null, null, null, false, "PIC1", null, false, false, false, "Publisher", false, null, false, ["Mystery"]);
 	}
 
 	private sealed class Harness : IAsyncDisposable

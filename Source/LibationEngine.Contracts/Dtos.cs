@@ -76,7 +76,12 @@ public record BookDto(
 	string? ParentAsin,
 	bool AbsentFromLastScan,
 	bool PartialDownload,
-	bool IsPodcastParent);
+	bool IsPodcastParent,
+	string? Publisher,
+	bool IsAbridged,
+	DateTime? DatePublished,
+	bool IsFinished,
+	IReadOnlyList<string> AllCategories);
 
 /// <summary>A <see cref="BookDto"/> plus the fields too heavy for list payloads.</summary>
 public sealed record BookDetailDto : BookDto
@@ -84,11 +89,8 @@ public sealed record BookDetailDto : BookDto
 	public BookDetailDto(BookDto book) : base(book) { }
 
 	public string? Description { get; init; }
-	public string? Publisher { get; init; }
 	public string? Language { get; init; }
 	public string? Copyright { get; init; }
-	public bool IsAbridged { get; init; }
-	public DateTime? DatePublished { get; init; }
 	public IReadOnlyList<IReadOnlyList<string>> CategoryLadders { get; init; } = [];
 	public bool AudioFileExists { get; init; }
 }

@@ -4437,7 +4437,6 @@
       },
       "BookDetailDto": {
         "required": [
-          "isAbridged",
           "categoryLadders",
           "audioFileExists",
           "asin",
@@ -4462,17 +4461,14 @@
           "isSpatial",
           "absentFromLastScan",
           "partialDownload",
-          "isPodcastParent"
+          "isPodcastParent",
+          "isAbridged",
+          "isFinished",
+          "allCategories"
         ],
         "type": "object",
         "properties": {
           "description": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "publisher": {
             "type": [
               "null",
               "string"
@@ -4489,16 +4485,6 @@
               "null",
               "string"
             ]
-          },
-          "isAbridged": {
-            "type": "boolean"
-          },
-          "datePublished": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "date-time"
           },
           "categoryLadders": {
             "type": "array",
@@ -4659,6 +4645,31 @@
           },
           "isPodcastParent": {
             "type": "boolean"
+          },
+          "publisher": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "isAbridged": {
+            "type": "boolean"
+          },
+          "datePublished": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "isFinished": {
+            "type": "boolean"
+          },
+          "allCategories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -4686,7 +4697,10 @@
           "isSpatial",
           "absentFromLastScan",
           "partialDownload",
-          "isPodcastParent"
+          "isPodcastParent",
+          "isAbridged",
+          "isFinished",
+          "allCategories"
         ],
         "type": "object",
         "properties": {
@@ -4837,6 +4851,31 @@
           },
           "isPodcastParent": {
             "type": "boolean"
+          },
+          "publisher": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "isAbridged": {
+            "type": "boolean"
+          },
+          "datePublished": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "isFinished": {
+            "type": "boolean"
+          },
+          "allCategories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

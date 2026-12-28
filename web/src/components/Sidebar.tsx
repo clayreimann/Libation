@@ -1,7 +1,8 @@
 import type { Stats } from "../api/types";
 import { humanize, shortTime } from "../format";
 import { useLive } from "../live";
-import { addFilter, label } from "../quickFilters";
+import { sameSearch } from "../query";
+import { addFilter, isSaved, label } from "../quickFilters";
 import { routeHref, scopes, type Route, type Scope } from "../route";
 import type { useQuickFilters } from "../useQuickFilters";
 import { Icon } from "./Icon";
@@ -40,11 +41,11 @@ export function Sidebar({ route, stats, qf, search, onApplyFilter, onNavigate }:
   const needLogin = status?.accountsNeedingLogin?.length ?? 0;
   const onLibrary = route.page === "library";
   const typed = search.trim();
-  const canSave = !!qf.draft && !!typed && !qf.filters.some((f) => f.filter === typed);
+  const canSave = !!qf.draft && !!typed && !isSaved(qf.filters, typed);
 
   const scopeLink = (id: Scope, text: string, icon?: Parameters<typeof Icon>[0]["name"]) => {
     const n = scopeCount(id, stats);
-    const current = onLibrary && route.scope === id && (id !== "all" || !typed || !qf.filters.some((f) => f.filter === typed));
+    const current = onLibrary && route.scope === id && (id !== "all" || !typed || !isSaved(qf.filters, typed));
     return (
       <a key={id} href={routeHref({ scope: id })} className={`side-item ${current ? "current" : ""}`} aria-current={current ? "page" : undefined} onClick={onNavigate}>
         {icon && <Icon name={icon} size={16} />}
@@ -76,7 +77,7 @@ export function Sidebar({ route, stats, qf, search, onApplyFilter, onNavigate }:
           <QuickFilters current={search} qf={qf} onApply={(q) => { onApplyFilter(q); onNavigate?.(); }} label="Edit" />
         </div>
         {qf.filters.map((f) => {
-          const current = onLibrary && typed === f.filter;
+          const current = onLibrary && sameSearch(typed, f.filter);
           return (
             <button key={`${f.filter}:${f.name ?? ""}`} className={`side-item ${current ? "current" : ""}`} title={f.filter} onClick={() => { onApplyFilter(f.filter); onNavigate?.(); }}>
               <span className="side-label">{label(f)}</span>

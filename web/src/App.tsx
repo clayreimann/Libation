@@ -12,7 +12,6 @@ import { Sidebar } from "./components/Sidebar";
 import { SignInBanner } from "./components/SignInBanner";
 import { TabBar } from "./components/TabBar";
 import { useLiveStatus } from "./live";
-import { isPlain } from "./localFilter";
 import { readPref, writePref } from "./prefs";
 import type { Route } from "./route";
 import { takeReturnHash } from "./signin";
@@ -22,9 +21,8 @@ import { initialView, reduceView, viewHref, type View } from "./view";
 
 const SIDEBAR_KEY = "libation.sidebar";
 
-/** Plain words are matched in the browser, so there is little to wait for. */
-const TYPING_MS = 300;
-const TYPING_PLAIN_MS = 80;
+/** Searching happens in the browser, so there is little to wait for. */
+const TYPING_MS = 80;
 const STATS_MS = 500;
 
 /** Marks history entries whose address says everything about the view, unlike a plain link to a page or scope. */
@@ -57,7 +55,7 @@ export function App() {
 
   useEffect(() => {
     if (view.input === view.q) return;
-    const t = window.setTimeout(() => dispatch({ kind: "typed" }), isPlain(view.input) ? TYPING_PLAIN_MS : TYPING_MS);
+    const t = window.setTimeout(() => dispatch({ kind: "typed" }), TYPING_MS);
     return () => window.clearTimeout(t);
   }, [view.input, view.q]);
 

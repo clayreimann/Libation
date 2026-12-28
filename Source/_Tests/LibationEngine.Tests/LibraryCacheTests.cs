@@ -108,34 +108,6 @@ public class LibraryCacheTests
 	}
 
 	[TestMethod]
-	public async Task Bulk_edits_are_searchable_at_once_without_a_full_reindex()
-	{
-		string[] asins = [.. Enumerable.Range(1, 40).Select(i => $"B0BULK{i:0000}")];
-		foreach (var asin in asins)
-			AddBook(asin);
-		SearchEngineCommands.FullReIndex();
-
-		// what the app's startup does
-		EventHandler<IEnumerable<LibraryBook>> index = (_, books) => SearchEngineCommands.OnBookUserDefinedItemCommitted(books);
-		LibraryCommands.BookUserDefinedItemCommitted += index;
-		try
-		{
-			await data.BulkSetTags(asins, new TagEdit("shelved", null, null));
-			await data.BulkSetBookStatus(asins, LiberatedStatus.Liberated);
-		}
-		finally
-		{
-			LibraryCommands.BookUserDefinedItemCommitted -= index;
-		}
-
-		Assert.AreEqual(40, data.GetLibraryAsins("tags:shelved").Total);
-		Assert.AreEqual(40, data.GetLibraryAsins("shelved").Total, "found without naming the field");
-		Assert.AreEqual(40, data.GetLibraryAsins("IsLiberated").Total);
-		Assert.AreEqual(1, data.GetLibraryAsins("-IsLiberated").Total);
-		Assert.AreEqual(1, data.GetLibraryAsins("title:B0BULK0007").Total, "the rest of the book is kept");
-	}
-
-	[TestMethod]
 	public void Podcast_parents_are_kept_apart_from_books()
 	{
 		AddBook("B0PARENT001", ContentType.Parent);

@@ -802,7 +802,12 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 			book.IsEpisodeChild() ? book.SeriesLink.FirstOrDefault()?.Series.AudibleSeriesId : null,
 			lb.AbsentFromLastScan,
 			!book.AudioExists && (aaxcExists ?? AudibleFileStorage.AaxcExists)(book.AudibleProductId),
-			book.IsEpisodeParent());
+			book.IsEpisodeParent(),
+			string.IsNullOrEmpty(book.Publisher) ? null : book.Publisher,
+			book.IsAbridged,
+			book.DatePublished,
+			udi.IsFinished,
+			book.AllCategoryNames().Distinct().ToList());
 	}
 
 	public static BookDetailDto ToDetailDto(LibraryBook lb)
@@ -811,11 +816,8 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 		return new(ToDto(lb))
 		{
 			Description = book.Description,
-			Publisher = book.Publisher,
 			Language = book.Language,
 			Copyright = book.Copyright,
-			IsAbridged = book.IsAbridged,
-			DatePublished = book.DatePublished,
 			CategoryLadders = book.Categories
 				.Select(c => (IReadOnlyList<string>)c.CategoryLadder.Categories.Select(x => x.Name).ToList())
 				.ToList(),

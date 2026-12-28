@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch } from "react";
 import { api, ApiError, type ExportFormat } from "../api/client";
-import type { Book, Stats, WholeLibrary } from "../api/types";
+import type { Book, Stats } from "../api/types";
 import { notOk, type BulkSummary } from "../bulk";
 import { columns, loadVisible, saveVisible, toggleColumn, type ColumnId } from "../columns";
 import { audibleUrl, countQueries, seriesQuery } from "../filters";
 import { formatDate, formatLength, formatTime, humanize, stars } from "../format";
 import { LibraryStore } from "../libraryStore";
-import { filterBooks, isNotDownloaded, parseSearch, sortBooks } from "../localFilter";
+import { filterBooks, isNotDownloaded, sortBooks } from "../localFilter";
 import { groupPodcasts, type ParentRow } from "../podcasts";
 import { defaultQuery } from "../quickFilters";
 import type { useQuickFilters } from "../useQuickFilters";
+import { sameSearch } from "../query";
 import { readPref, writePref } from "../prefs";
 import { scopeLabel, scopes, routeHref } from "../route";
-import { QueryCache } from "../queryCache";
 import { useMedia } from "../useMedia";
 import { PAGE_SIZE, type View, type ViewAction } from "../view";
 import { Icon } from "./Icon";
@@ -35,7 +35,7 @@ import { SyntaxHelp } from "./SyntaxHelp";
 import { AutoStatusPanel } from "./AutoStatusPanel";
 import { RowMenu } from "./RowMenu";
 import { SearchBox } from "./SearchBox";
-import { buildValueIndex } from "../suggest";
+import { indexValues } from "../suggest";
 import { bookMenu, copyText, parentMenu, rowText, type ParentAction, type RowAction } from "../rowMenu";
 import { convertOutcome } from "../convert";
 import { pushView } from "../progress";
@@ -45,18 +45,8 @@ import { setPreviewBook } from "../templatePreview";
 const liveStore = new LibraryStore(() => api.wholeLibrary(false), false);
 const trashStore = new LibraryStore(() => api.wholeLibrary(true), true);
 
-interface Hits {
-  asins: ReadonlySet<string>;
-  /** The library as it was when the daemon was asked; after a change the answer may differ. */
-  library: WholeLibrary | null;
-}
-/** The daemon's answers to searches with syntax in them. */
-const hitSets = new QueryCache<Hits>(20);
-
 /** A library read longer ago than this is shown at once but checked again. */
 const FRESH_MS = 60_000;
-/** Changes come in bursts; the daemon is asked again once per burst. */
-const SETTLE_MS = 400;
 
 const exportFormats: { id: ExportFormat; label: string }[] = [
   { id: "csv", label: "CSV" },
@@ -107,10 +97,7 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
   const [inspectorTab, setInspectorTab] = useState<"details" | "queue">("details");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const trash = scope === "trash";
-  const [hits, setHits] = useState<{ key: string; asins: ReadonlySet<string> } | null>(null);
-  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [answers, setAnswers] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selecting, setSelecting] = useState(false);
   const [bulk, setBulk] = useState<BulkState | null>(null);
@@ -150,45 +137,14 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
   const { library, error: loadError } = useSyncExternalStore(store.subscribe, store.get);
   useEffect(() => store.refreshIfOlderThan(connected ? FRESH_MS : 0), [store]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { words, syntax } = useMemo(() => parseSearch(q), [q]);
-  const hitsKey = syntax && JSON.stringify([syntax, trash]);
-  useEffect(() => {
-    hitSets.abortExcept((k) => k === hitsKey);
-    if (!hitsKey) return;
-    const kept = hitSets.peek(hitsKey);
-    if (kept) {
-      setHits({ key: hitsKey, asins: kept.asins });
-      setFailure(null);
-      if (kept.library === library || !kept.library) return;
-    }
-    let live = true;
-    // after a change the last answer stays on screen until the new one is here
-    const t = window.setTimeout(() => {
-      hitSets.load(hitsKey, async (signal) => ({ library, asins: new Set((await api.asins({ q: syntax, trash }, signal)).asins) })).then(
-        () => setAnswers((n) => n + 1),
-        (e: Error) => live && setFailure({ key: hitsKey, message: e.message }),
-      );
-    }, kept ? SETTLE_MS : 0);
-    return () => {
-      live = false;
-      window.clearTimeout(t);
-    };
-  }, [hitsKey, library, answers]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const sorted = useMemo(() => library && sortBooks(library.books, sort), [library, sort?.key, sort?.dir]); // eslint-disable-line react-hooks/exhaustive-deps
-  const answer = !hitsKey ? null : hits?.key === hitsKey ? hits.asins : undefined;
-  const matched = useMemo(
-    () => (sorted && answer !== undefined ? filterBooks(sorted, { scope, hideEpisodes, words, syntax, hits: answer }) : null),
-    [sorted, answer, scope, hideEpisodes, words, syntax],
-  );
+  const matched = useMemo(() => sorted && filterBooks(sorted, { scope, hideEpisodes, query: q }), [sorted, scope, hideEpisodes, q]);
 
-  // until the first answer to a new search, the list before it stays
+  // while the trash loads for the first time, the list before it stays
   const lastShown = useRef<{ key: string; books: readonly Book[]; offset: number } | null>(null);
   if (matched) lastShown.current = { key: JSON.stringify([scope, q, hideEpisodes, sort, offset]), books: matched, offset };
   const page = lastShown.current;
-  const searchError = failure?.key === hitsKey ? failure.message : null;
-  const error = searchError ?? loadError;
-  const loading = !matched && !error;
+  const loading = !matched && !loadError;
 
   useEffect(() => {
     // the last page emptied, by a download leaving "Not downloaded" for example
@@ -201,7 +157,9 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
   }, [shownKey]);
 
   const items = useMemo(() => page?.books.slice(page.offset, page.offset + PAGE_SIZE) ?? [], [page?.books, page?.offset]);
-  const values = useMemo(() => buildValueIndex(library?.books ?? []), [library]);
+  const values = useMemo(() => indexValues(library?.books ?? []), [library]);
+
+  const seriesName = useCallback((id: string) => library?.books.flatMap((b) => b.series).find((x) => x.asin.toLowerCase() === id.toLowerCase())?.name, [library]);
 
   /** Reads the library again in place, without the loading state. */
   const refresh = useCallback(() => {
@@ -383,7 +341,7 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
   };
 
   const pickSyntax = (text: string) => {
-    dispatch({ kind: "type", text: `${input.trim()} ${text}`.trim() });
+    dispatch({ kind: "type", text: `${input} ${text}`.trimStart() });
     searchRef.current?.focus();
   };
 
@@ -727,7 +685,7 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
   }, []);
 
   const notLiberated = stats?.notLiberated ?? 0;
-  const searchPlaceholder = phone ? "Search books" : "Search title, author, narrator…  try author:austen";
+  const searchPlaceholder = phone ? "Search books" : "Search your library";
 
   const moreMenu = (
     <Popover label={<Icon name="more" />} className="wide icon-pop" title="More actions">
@@ -812,12 +770,10 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
           <SearchBox
             value={input}
             placeholder={searchPlaceholder}
-            invalid={!!searchError}
-            index={values}
+            values={values}
+            seriesName={seriesName}
             inputRef={searchRef}
             onType={(text) => dispatch({ kind: "type", text })}
-            onSubmit={() => dispatch({ kind: "typed" })}
-            onPick={setInputQuery}
             onClear={() => setInputQuery("")}
           />
           <SyntaxHelp onPick={pickSyntax} />
@@ -877,17 +833,17 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
             </a>
           ))}
           {qf.filters.map((f) => (
-            <button key={f.filter} className={`scope-chip filter ${input.trim() === f.filter ? "current" : ""}`} onClick={() => setInputQuery(input.trim() === f.filter ? "" : f.filter)} title={f.filter}>
+            <button key={f.filter} className={`scope-chip filter ${sameSearch(input, f.filter) ? "current" : ""}`} onClick={() => setInputQuery(sameSearch(input, f.filter) ? "" : f.filter)} title={f.filter}>
               <Icon name="filter" size={12} /> {f.name?.trim() || f.filter}
             </button>
           ))}
           <a href={routeHref({ scope: "trash" })} className={`scope-chip ${trash ? "current" : ""}`}>Trash</a>
         </div>
 
-        {(scope !== "all" || scanMsg || notice || error) && (
+        {(scope !== "all" || scanMsg || notice || loadError) && (
           <div className="infobar">
             {scope !== "all" && <span className="scope-title">{scopeLabel(scope)}</span>}
-            {error && <span className="error">{error}</span>}
+            {loadError && <span className="error">{loadError}</span>}
             {notice && <span className="error">{notice}</span>}
             {scanMsg && <span className="muted">{scanMsg}</span>}
           </div>
