@@ -1072,6 +1072,11 @@ public static class ApiEndpoints
 			.Produces<FieldErrorsDto>(StatusCodes.Status400BadRequest)
 			.Produces<ErrorDto>(StatusCodes.Status409Conflict);
 
+		api.MapGet("/settings/templates/tags", () => Results.Json(TemplatePreview.Tags()))
+			.WithSummary("Every naming template tag with the templates that accept it, and worked examples of conditionals.")
+			.WithName("getTemplateTags").WithTags("settings")
+			.Produces<TemplateTagsDto>(StatusCodes.Status200OK);
+
 		api.MapPost("/settings/templates/preview", (TemplatePreviewRequest? body) =>
 		{
 			if (body?.Template is not { } template)
@@ -1079,9 +1084,9 @@ public static class ApiEndpoints
 			var kind = TemplatePreview.Kinds.FirstOrDefault(k => string.Equals(k, body.Kind, StringComparison.OrdinalIgnoreCase));
 			if (kind is null)
 				return Error($"kind must be one of: {string.Join(", ", TemplatePreview.Kinds)}.", StatusCodes.Status400BadRequest);
-			var result = data.PreviewTemplate(kind, template, string.IsNullOrWhiteSpace(body.Asin) ? null : body.Asin.Trim());
+			var result = data.PreviewTemplate(kind, template, string.IsNullOrWhiteSpace(body.Asin) ? null : body.Asin.Trim(), body.FolderTemplate);
 			return result.BookFound ? Results.Json(result.Preview) : Error("No such book.", StatusCodes.Status404NotFound);
-		}).WithSummary("Checks a naming template and renders it as the app's template editor does, for the library book with the given asin or a sample book. kind is folder, file, chapterFile or chapterTitle. 200 with valid, errors, warnings and preview (null when invalid), 400 bad body, 404 unknown asin.")
+		}).WithSummary("Checks a naming template and renders it as the app's template editor does, for the library book with the given asin or a sample book. kind is folder, file, chapterFile or chapterTitle. folderTemplate is an optional unsaved folder template for file and chapterFile previews (saved one when absent); nothing is saved. 200 with valid, errors, warnings, preview (null when invalid) and, for path kinds, parts; an invalid folderTemplate leaves valid true with preview and parts.folder null. 400 bad body, 404 unknown asin.")
 			.WithName("previewTemplate").WithTags("settings")
 			.Produces<TemplatePreviewDto>(StatusCodes.Status200OK)
 			.Produces<ErrorDto>(StatusCodes.Status400BadRequest)

@@ -156,7 +156,7 @@ public interface IEngineData
 	Task<AudiobookshelfLibrariesResult> GetAudiobookshelfLibraries(CancellationToken ct);
 
 	/// <summary><paramref name="kind"/> is one of <see cref="TemplatePreview.Kinds"/>; BookFound is false when <paramref name="asin"/> is given but unknown.</summary>
-	TemplatePreviewResult PreviewTemplate(string kind, string template, string? asin);
+	TemplatePreviewResult PreviewTemplate(string kind, string template, string? asin, string? folderTemplate);
 
 	/// <summary>Records an existing audio file under Books for the book and marks it liberated, as desktop's Locate file.</summary>
 	Task<LocateResult> LocateFile(string asin, string path);

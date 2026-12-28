@@ -29,13 +29,6 @@ export const TEMPLATE_KINDS = {
   "naming.chapterTitleTemplate": "chapterTitle",
 } as const;
 
-export const TEMPLATE_FIELDS: { key: keyof typeof TEMPLATE_KINDS; label: string }[] = [
-  { key: "naming.folderTemplate", label: "Folder template" },
-  { key: "naming.fileTemplate", label: "File template" },
-  { key: "naming.chapterFileTemplate", label: "Chapter file template" },
-  { key: "naming.chapterTitleTemplate", label: "Chapter title template" },
-];
-
 export const FIXUP_DEPENDENTS = ["download.splitFilesByChapter", "download.stripUnabridged", "download.stripAudibleBrandAudio", "download.decryptToLossy"];
 
 export const GROUPS: Group[] = [
@@ -120,7 +113,7 @@ export const ABS_TOKEN = "audiobookshelf.apiToken";
 
 const NULL_WHEN_EMPTY = new Set(["inProgress", "audiobookshelf.serverUrl", "audiobookshelf.libraryId", "audiobookshelf.folderId"]);
 
-export const TEXT_KEYS = ["books", "inProgress", ...TEMPLATE_FIELDS.map((f) => f.key), "audiobookshelf.serverUrl", ABS_TOKEN, "audiobookshelf.libraryId", "audiobookshelf.folderId"];
+export const TEXT_KEYS = ["books", "inProgress", ...Object.keys(TEMPLATE_KINDS), "audiobookshelf.serverUrl", ABS_TOKEN, "audiobookshelf.libraryId", "audiobookshelf.folderId"];
 
 export const allFields = (groups: readonly Group[] = GROUPS): Field[] => [...groups.flatMap((g) => g.fields), ...ABS_FIELDS];
 

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { Settings } from "../api/types";
-import { GROUPS, FIXUP_DEPENDENTS, TEMPLATE_FIELDS, booksFixedByEnvironment, buildPatch, toDraft, withTokenClear, type Draft } from "../settingsForm";
+import { GROUPS, FIXUP_DEPENDENTS, TEMPLATE_KINDS, booksFixedByEnvironment, buildPatch, toDraft, withTokenClear, type Draft } from "../settingsForm";
 import { AbsSettings } from "./AbsSettings";
 import { FieldInput } from "./FieldInput";
-import { TemplateField } from "./TemplateField";
+import { NamingFields } from "./NamingFields";
 import { previewBook, setPreviewBook, type PreviewBook } from "../templatePreview";
 
 export function SettingsPage() {
@@ -163,11 +163,13 @@ export function SettingsPage() {
             </button>
           </p>
         )}
-        <div className="fields">
-          {TEMPLATE_FIELDS.map((f) => (
-            <TemplateField key={f.key} id={f.key} label={f.label} value={String(draft[f.key])} error={shown[f.key]} asin={preview?.asin} onChange={(v) => set(f.key, v)} />
-          ))}
-        </div>
+        <NamingFields
+          values={Object.fromEntries(Object.keys(TEMPLATE_KINDS).map((k) => [k, String(draft[k])])) as Record<keyof typeof TEMPLATE_KINDS, string>}
+          errors={shown}
+          asin={preview?.asin}
+          booksDraft={draft.books !== saved.books ? String(draft.books) : undefined}
+          onChange={set}
+        />
       </section>
 
       {GROUPS.map((g) => (

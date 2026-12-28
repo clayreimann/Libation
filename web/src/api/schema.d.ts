@@ -779,6 +779,23 @@ export interface paths {
         patch: operations["patchSettings"];
         trace?: never;
     };
+    "/api/settings/templates/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every naming template tag with the templates that accept it, and worked examples of conditionals. */
+        get: operations["getTemplateTags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/templates/preview": {
         parameters: {
             query?: never;
@@ -788,7 +805,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Checks a naming template and renders it as the app's template editor does, for the library book with the given asin or a sample book. kind is folder, file, chapterFile or chapterTitle. 200 with valid, errors, warnings and preview (null when invalid), 400 bad body, 404 unknown asin. */
+        /** Checks a naming template and renders it as the app's template editor does, for the library book with the given asin or a sample book. kind is folder, file, chapterFile or chapterTitle. folderTemplate is an optional unsaved folder template for file and chapterFile previews (saved one when absent); nothing is saved. 200 with valid, errors, warnings, preview (null when invalid) and, for path kinds, parts; an invalid folderTemplate leaves valid true with preview and parts.folder null. 400 bad body, 404 unknown asin. */
         post: operations["previewTemplate"];
         delete?: never;
         options?: never;
@@ -2060,16 +2077,42 @@ export interface components {
         TagsRequest: {
             tags?: null | string;
         };
+        TemplateExampleDto: {
+            title: string;
+            template: string;
+            kind: string;
+        };
+        TemplatePathPartsDto: {
+            booksDir: string;
+            folder?: null | string;
+            fileName: string;
+            extension: string;
+            separator: string;
+        };
         TemplatePreviewDto: {
             valid: boolean;
             errors: string[];
             warnings: string[];
             preview?: null | string;
+            parts?: null | components["schemas"]["TemplatePathPartsDto"];
         };
         TemplatePreviewRequest: {
             template?: null | string;
             kind?: null | string;
             asin?: null | string;
+            folderTemplate?: null | string;
+        };
+        TemplateTagDto: {
+            name: string;
+            syntax: string;
+            insert: string;
+            description: string;
+            group: string;
+            kinds: string[];
+        };
+        TemplateTagsDto: {
+            tags: components["schemas"]["TemplateTagDto"][];
+            examples: components["schemas"]["TemplateExampleDto"][];
         };
         VolumeDto: {
             root: string;
@@ -4072,6 +4115,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorDto"];
+                };
+            };
+        };
+    };
+    getTemplateTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateTagsDto"];
                 };
             };
         };
