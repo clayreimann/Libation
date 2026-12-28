@@ -131,7 +131,7 @@ internal static partial class QuerySanitizer
 					//the novel's title as written, and every number field padded. Search for both.
 					partList.Add($"({asWritten} OR {padded})");
 			}
-			else if (!isFieldValue && fieldTerms.Contains(term))
+			else if (!isFieldValue && !inPhrase && fieldTerms.Contains(term))
 			{
 				//Term is a defined search field, add it.
 				//The StandardAnalyzer already converts all terms to lowercase

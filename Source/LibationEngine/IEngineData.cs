@@ -88,6 +88,9 @@ public interface IEngineData
 	/// <exception cref="SearchQueryException">The query cannot be parsed.</exception>
 	LibraryAsinsDto GetLibraryAsins(string? query = null, bool trash = false);
 
+	/// <summary>Every book in no particular order, and every podcast parent, for a client that filters, sorts and pages by itself.</summary>
+	WholeLibraryDto GetWholeLibrary(bool trash = false);
+
 	/// <summary>Podcast parent rows having at least one episode that matches <paramref name="query"/> and <paramref name="trash"/>, by title.</summary>
 	/// <exception cref="SearchQueryException">The query cannot be parsed.</exception>
 	IReadOnlyList<BookDto> GetPodcastParents(string? query = null, bool trash = false);
@@ -103,6 +106,9 @@ public interface IEngineData
 	/// <summary>Writes the matching books to a new temp file as desktop's export does; the caller deletes it.</summary>
 	/// <exception cref="SearchQueryException">The query cannot be parsed.</exception>
 	string ExportLibrary(ExportFormat format, string? query = null, bool trash = false);
+
+	/// <summary>As <see cref="ExportLibrary"/>, for these ASINs in their order; unknown ones are left out.</summary>
+	string ExportBooks(ExportFormat format, IReadOnlyList<string> asins, bool trash = false);
 
 	QuickFiltersDto GetQuickFilters();
 

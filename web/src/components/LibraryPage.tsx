@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch } from "react";
 import { api, ApiError, type ExportFormat } from "../api/client";
-import type { Book, LibraryPage as Page, Stats } from "../api/types";
+import type { Book, Stats } from "../api/types";
 import { notOk, type BulkSummary } from "../bulk";
 import { columns, loadVisible, saveVisible, toggleColumn, type ColumnId } from "../columns";
-import { audibleUrl, countQueries, seriesQuery, withHideEpisodes } from "../filters";
+import { audibleUrl, countQueries, seriesQuery } from "../filters";
 import { formatDate, formatLength, formatTime, humanize, stars } from "../format";
-import { groupPodcasts, needsParents, type ParentRow } from "../podcasts";
+import { LibraryStore } from "../libraryStore";
+import { filterBooks, isNotDownloaded, sortBooks } from "../localFilter";
+import { groupPodcasts, type ParentRow } from "../podcasts";
 import { defaultQuery } from "../quickFilters";
 import type { useQuickFilters } from "../useQuickFilters";
+import { sameSearch } from "../query";
 import { readPref, writePref } from "../prefs";
-import { scopedQuery, scopeLabel, scopes, routeHref } from "../route";
-import { QueryCache } from "../queryCache";
+import { scopeLabel, scopes, routeHref } from "../route";
 import { useMedia } from "../useMedia";
 import { PAGE_SIZE, type View, type ViewAction } from "../view";
 import { Icon } from "./Icon";
@@ -32,18 +34,19 @@ import { QualityPanel } from "./QualityPanel";
 import { SyntaxHelp } from "./SyntaxHelp";
 import { AutoStatusPanel } from "./AutoStatusPanel";
 import { RowMenu } from "./RowMenu";
+import { SearchBox } from "./SearchBox";
+import { indexValues } from "../suggest";
 import { bookMenu, copyText, parentMenu, rowText, type ParentAction, type RowAction } from "../rowMenu";
 import { convertOutcome } from "../convert";
 import { pushView } from "../progress";
 import { setPreviewBook } from "../templatePreview";
 
-/** Pages already loaded or preloaded, kept while other pages of the app are open. Any change to the library empties or updates them. */
-const pages = new QueryCache<Page>();
-const podcastParents = new QueryCache<Book[]>(10);
-/** A kept page older than this is shown at once but checked again. */
+/** The library and the trash, kept while other pages of the app are open. */
+const liveStore = new LibraryStore(() => api.wholeLibrary(false), false);
+const trashStore = new LibraryStore(() => api.wholeLibrary(true), true);
+
+/** A library read longer ago than this is shown at once but checked again. */
 const FRESH_MS = 60_000;
-/** Finished downloads come in bursts; a filtered list is re-read once per burst. */
-const SETTLE_MS = 1000;
 
 const exportFormats: { id: ExportFormat; label: string }[] = [
   { id: "csv", label: "CSV" },
@@ -92,18 +95,13 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
   const phone = useMedia("(max-width: 720px)");
   const [inspector, setInspector] = useState(() => readPref(INSPECTOR_KEY) !== false);
   const [inspectorTab, setInspectorTab] = useState<"details" | "queue">("details");
-  const [parents, setParents] = useState<Book[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const trash = scope === "trash";
-  const [shown, setShown] = useState<{ key: string; list: string; page: Page } | null>(null);
-  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [reload, setReload] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selecting, setSelecting] = useState(false);
   const [bulk, setBulk] = useState<BulkState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [gathering, setGathering] = useState(false);
   const [hideEpisodes, setHideEpisodes] = useState(false);
   const [removing, setRemoving] = useState<string[] | null>(null);
   const [detail, setDetail] = useState<Book | null>(null);
@@ -114,10 +112,9 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
   const abort = useRef<AbortController | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const tableRef = useRef<HTMLDivElement>(null);
-  const settle = useRef<number | undefined>(undefined);
 
   const sort = scope === "series" ? seriesSort : userSort;
-  const effectiveQ = withHideEpisodes(scopedQuery(scope, q), hideEpisodes && scope !== "podcasts");
+  const filtered = scope !== "all" || !!q.trim() || hideEpisodes;
   const panel = wide && inspector;
 
   useEffect(() => {
@@ -130,106 +127,73 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
 
   // changes made while another page was open were not followed
   useEffect(() => {
-    pages.expire();
-    podcastParents.clear();
+    liveStore.expire();
+    trashStore.expire();
   }, []);
 
   useEffect(() => setSelected(new Set()), [scope, q]);
 
-  const list = JSON.stringify([effectiveQ, trash, sort?.key, sort?.dir]);
-  const pageKey = (at: number) => `${list}@${at}`;
-  const key = pageKey(offset);
-  const fetchPage = (at: number) => pages.load(pageKey(at), (signal) => api.library({ offset: at, limit: PAGE_SIZE, q: effectiveQ, trash, sort }, signal));
+  const store = trash ? trashStore : liveStore;
+  const { library, error: loadError } = useSyncExternalStore(store.subscribe, store.get);
+  useEffect(() => store.refreshIfOlderThan(connected ? FRESH_MS : 0), [store]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const sorted = useMemo(() => library && sortBooks(library.books, sort), [library, sort?.key, sort?.dir]); // eslint-disable-line react-hooks/exhaustive-deps
+  const matched = useMemo(() => sorted && filterBooks(sorted, { scope, hideEpisodes, query: q }), [sorted, scope, hideEpisodes, q]);
+
+  // while the trash loads for the first time, the list before it stays
+  const lastShown = useRef<{ key: string; books: readonly Book[]; offset: number } | null>(null);
+  if (matched) lastShown.current = { key: JSON.stringify([scope, q, hideEpisodes, sort, offset]), books: matched, offset };
+  const page = lastShown.current;
+  const loading = !matched && !loadError;
 
   useEffect(() => {
-    let live = true;
-    const show = (page: Page) => {
-      setShown({ key, list, page });
-      setFailure(null);
-      if (page.items.length === 0 && page.total > 0) {
-        // the last page emptied, by a download leaving "Not downloaded" for example
-        dispatch({ kind: "offset", offset: Math.floor((page.total - 1) / PAGE_SIZE) * PAGE_SIZE, step: false });
-      } else if (offset + PAGE_SIZE < page.total && !pages.peek(pageKey(offset + PAGE_SIZE))) {
-        fetchPage(offset + PAGE_SIZE).catch(() => undefined);
-      }
-    };
-    pages.abortExcept((k) => k.startsWith(`${list}@`));
-    const kept = pages.peek(key);
-    if (kept) show(kept);
-    if (!kept || !connected || !pages.isFresh(key, FRESH_MS))
-      fetchPage(offset).then(
-        (p) => live && show(p),
-        (e: Error) => live && setFailure({ key, message: e.message }),
-      );
-    return () => {
-      live = false;
-    };
-  }, [key, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+    // the last page emptied, by a download leaving "Not downloaded" for example
+    if (matched && offset > 0 && offset >= matched.length) dispatch({ kind: "offset", offset: Math.floor(Math.max(0, matched.length - 1) / PAGE_SIZE) * PAGE_SIZE, step: false });
+  }, [matched, offset, dispatch]);
 
-  const page = shown?.page ?? null;
-  const error = failure?.key === key ? failure.message : null;
-  const loading = shown?.key !== key && !error;
-
-  const shownKey = shown?.key;
+  const shownKey = page?.key;
   useEffect(() => {
     tableRef.current?.scrollTo({ top: 0 });
   }, [shownKey]);
 
-  const items = page?.items ?? [];
-  const hasEpisodes = needsParents(items);
-  useEffect(() => {
-    if (!hasEpisodes) return;
-    let live = true;
-    const parentsKey = JSON.stringify([effectiveQ, trash]);
-    const kept = podcastParents.peek(parentsKey);
-    if (kept) setParents(kept);
-    else podcastParents.load(parentsKey, (signal) => api.podcasts({ q: effectiveQ, trash }, signal)).then((p) => live && setParents(p), () => undefined);
-    return () => {
-      live = false;
-    };
-  }, [hasEpisodes, effectiveQ, trash, reload]);
+  const items = useMemo(() => page?.books.slice(page.offset, page.offset + PAGE_SIZE) ?? [], [page?.books, page?.offset]);
+  const values = useMemo(() => indexValues(library?.books ?? []), [library]);
 
-  /** Re-reads the list in place, without the loading state. */
+  const seriesName = useCallback((id: string) => library?.books.flatMap((b) => b.series).find((x) => x.asin.toLowerCase() === id.toLowerCase())?.name, [library]);
+
+  /** Reads the library again in place, without the loading state. */
   const refresh = useCallback(() => {
-    window.clearTimeout(settle.current);
-    pages.clear();
-    podcastParents.clear();
-    setReload((n) => n + 1);
-  }, []);
-  useEffect(() => () => window.clearTimeout(settle.current), []);
+    (trash ? liveStore : trashStore).expire();
+    void store.refresh();
+  }, [store, trash]);
 
   const bump = () => {
     refresh();
     onChanged();
   };
 
-  /** Puts one changed book in every kept page. A filter or sort may now place it elsewhere, so then the list is re-read too. */
-  const applyBook = (b: Book, listIn: number) => {
-    const patch = (p: Page): Page => (p.items.some((i) => i.asin === b.asin) ? { ...p, items: p.items.map((i) => (i.asin === b.asin ? b : i)) } : p);
-    pages.update(patch);
-    setShown((s) => s && { ...s, page: patch(s.page) });
+  const applyBook = (b: Book) => {
+    liveStore.put(b);
+    trashStore.put(b);
     setDetail((d) => (d?.asin === b.asin ? b : d));
-    if (!effectiveQ && !trash && sort?.key !== "status" && sort?.key !== "lastDownload") return;
-    window.clearTimeout(settle.current);
-    settle.current = window.setTimeout(refresh, listIn);
   };
 
   const patchRow = (b: Book) => {
-    applyBook(b, 0);
+    applyBook(b);
     onChanged();
   };
 
   const onEvent = useRef<(asin?: string) => void>(() => undefined);
   onEvent.current = (asin) => {
     if (!asin) return refresh();
-    api.getBook(asin).then((b) => applyBook(b, SETTLE_MS), refresh);
+    api.getBook(asin).then(applyBook, refresh);
   };
   useEffect(() => onBookEvent((asin) => onEvent.current(asin)), [onBookEvent]);
 
   const setOffset = (at: number) => dispatch({ kind: "offset", offset: at });
 
-  const rows = groupPodcasts(items, parents);
-  const total = page?.total ?? 0;
+  const rows = groupPodcasts(items, library?.parents ?? []);
+  const total = page?.books.length ?? 0;
   const pageAsins = items.map((b) => b.asin);
   const allOnPage = pageAsins.length > 0 && pageAsins.every((a) => selected.has(a));
 
@@ -247,18 +211,8 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
       return n;
     });
 
-  const selectAllMatching = async () => {
-    setGathering(true);
-    setNotice(null);
-    try {
-      const res = await api.asins({ q: effectiveQ, trash });
-      if (res.asins.length < res.total) setNotice(`Selected the first ${res.asins.length} of ${res.total} matches (API limit).`);
-      setSelected(new Set(res.asins));
-    } catch (e) {
-      setNotice((e as Error).message);
-    } finally {
-      setGathering(false);
-    }
+  const selectAllMatching = () => {
+    if (matched) setSelected(new Set(matched.map((b) => b.asin)));
   };
 
   const runAction = useCallback(async (label: string, asins: string[], run: (o: { signal: AbortSignal; onProgress: (d: number, t: number) => void }) => Promise<BulkSummary>, okWord?: string) => {
@@ -319,12 +273,17 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
   /** The desktop's Liberate > "Liberate visible books": what the current view shows that is not downloaded. */
   const liberateShown = async () => {
     setNotice(null);
+    const asins = matched?.filter(isNotDownloaded).map((b) => b.asin) ?? [];
+    if (asins.length === 0) return setNotice("Nothing shown is left to liberate.");
+    await runAction("Queueing", asins, (o) => api.bulkLiberate(asins, o), "queued");
+  };
+
+  const exportShown = async (format: ExportFormat) => {
+    setNotice(null);
     try {
-      const res = await api.asins({ q: effectiveQ ? `(${effectiveQ}) AND (${countQueries.notLiberated})` : countQueries.notLiberated, trash: false });
-      if (res.asins.length === 0) return setNotice("Nothing shown is left to liberate.");
-      await runAction("Queueing", res.asins, (o) => api.bulkLiberate(res.asins, o), "queued");
+      if (matched) await api.exportBooks(format, matched.map((b) => b.asin), trash);
     } catch (e) {
-      setNotice((e as Error).message);
+      setNotice(`Export: ${(e as Error).message}`);
     }
   };
 
@@ -382,7 +341,7 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
   };
 
   const pickSyntax = (text: string) => {
-    dispatch({ kind: "type", text: `${input.trim()} ${text}`.trim() });
+    dispatch({ kind: "type", text: `${input} ${text}`.trimStart() });
     searchRef.current?.focus();
   };
 
@@ -493,12 +452,12 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
         return open(b);
       case "trash":
         return rowAction("Remove from library", async () => {
-          await api.trash(b.asin);
+          applyBook(await api.trash(b.asin));
           setDetail((d) => (d?.asin === b.asin ? null : d));
           say(`Moved “${b.title}” to the trash.`);
         });
       case "restore":
-        return rowAction("Restore", () => api.restore(b.asin));
+        return rowAction("Restore", async () => applyBook(await api.restore(b.asin)));
       case "purge":
         if (!window.confirm(`Permanently delete “${b.title}” from the trash? This cannot be undone.`)) return;
         return rowAction("Delete", () => api.bulkPurge([b.asin]));
@@ -726,7 +685,7 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
   }, []);
 
   const notLiberated = stats?.notLiberated ?? 0;
-  const searchPlaceholder = phone ? "Search books" : "Search title, author, narrator…  try author:austen";
+  const searchPlaceholder = phone ? "Search books" : "Search your library";
 
   const moreMenu = (
     <Popover label={<Icon name="more" />} className="wide icon-pop" title="More actions">
@@ -747,23 +706,19 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
           </label>
           <div className="menu-sep" />
           <div className="menu-label">{total} shown {total === 1 ? "book" : "books"}</div>
-          <button className="menu-item" onClick={() => { close(); void selectAllMatching(); }} disabled={total === 0 || busy || gathering} title="Then use Actions for tags, status, trash and more">
+          <button className="menu-item" onClick={() => { close(); selectAllMatching(); }} disabled={total === 0 || busy || !matched} title="Then use Actions for tags, status, trash and more">
             Select all shown
           </button>
           {!trash && (
-            <Popover label="Set download status from files…" className="wide sub">{() => <AutoStatusPanel query={effectiveQ} total={total} onApplied={bump} />}</Popover>
+            <Popover label="Set download status from files…" className="wide sub">{() => <AutoStatusPanel asins={matched?.map((b) => b.asin) ?? []} onApplied={bump} />}</Popover>
           )}
           <div className="menu-sep" />
           <div className="menu-label">Export {trash ? "trash" : "these books"}</div>
-          {exportFormats.map((f) =>
-            error ? (
-              <span key={f.id} className="menu-item muted">{f.label}</span>
-            ) : (
-              <a key={f.id} className="menu-item" href={api.exportUrl(f.id, { q: effectiveQ, trash })} download onClick={() => window.setTimeout(close)}>
-                {f.label}
-              </a>
-            ),
-          )}
+          {exportFormats.map((f) => (
+            <button key={f.id} className="menu-item" onClick={() => { close(); void exportShown(f.id); }} disabled={!matched}>
+              {f.label}
+            </button>
+          ))}
           {!trash && (
             <>
               <div className="menu-sep" />
@@ -812,28 +767,15 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
             <Icon name={phone ? "menu" : "sidebar"} />
           </button>
           {phone && <h1 className="phone-title">{scope === "all" ? "Library" : scopeLabel(scope)}</h1>}
-          <div className={`searchbox ${error ? "invalid" : ""}`}>
-            <Icon name="search" size={16} />
-            <input
-              type="search"
-              placeholder={searchPlaceholder}
-              value={input}
-              ref={searchRef}
-              onChange={(e) => dispatch({ kind: "type", text: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") dispatch({ kind: "typed" });
-                // with text in it, the browser clears the box
-                if (e.key === "Escape" && !input) e.currentTarget.blur();
-              }}
-              title="Search (press /)"
-              aria-label="Search library"
-            />
-            {input && (
-              <button className="clear" onClick={() => setInputQuery("")} aria-label="Clear search">
-                <Icon name="close" size={14} />
-              </button>
-            )}
-          </div>
+          <SearchBox
+            value={input}
+            placeholder={searchPlaceholder}
+            values={values}
+            seriesName={seriesName}
+            inputRef={searchRef}
+            onType={(text) => dispatch({ kind: "type", text })}
+            onClear={() => setInputQuery("")}
+          />
           <SyntaxHelp onPick={pickSyntax} />
           {!trash && (
             <div className="tool-actions">
@@ -856,8 +798,8 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
                           Liberate {selected.size} selected
                         </button>
                       )}
-                      {effectiveQ && (
-                        <button className="menu-item" onClick={() => { close(); void liberateShown(); }} disabled={busy}>
+                      {filtered && (
+                        <button className="menu-item" onClick={() => { close(); void liberateShown(); }} disabled={busy || !matched}>
                           Liberate the books shown
                         </button>
                       )}
@@ -891,17 +833,17 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
             </a>
           ))}
           {qf.filters.map((f) => (
-            <button key={f.filter} className={`scope-chip filter ${input.trim() === f.filter ? "current" : ""}`} onClick={() => setInputQuery(input.trim() === f.filter ? "" : f.filter)} title={f.filter}>
+            <button key={f.filter} className={`scope-chip filter ${sameSearch(input, f.filter) ? "current" : ""}`} onClick={() => setInputQuery(sameSearch(input, f.filter) ? "" : f.filter)} title={f.filter}>
               <Icon name="filter" size={12} /> {f.name?.trim() || f.filter}
             </button>
           ))}
           <a href={routeHref({ scope: "trash" })} className={`scope-chip ${trash ? "current" : ""}`}>Trash</a>
         </div>
 
-        {(scope !== "all" || scanMsg || notice || error) && (
+        {(scope !== "all" || scanMsg || notice || loadError) && (
           <div className="infobar">
             {scope !== "all" && <span className="scope-title">{scopeLabel(scope)}</span>}
-            {error && <span className="error">{error}</span>}
+            {loadError && <span className="error">{loadError}</span>}
             {notice && <span className="error">{notice}</span>}
             {scanMsg && <span className="muted">{scanMsg}</span>}
           </div>
@@ -911,8 +853,8 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
           <div className="bulkbar">
             <strong>{selected.size} selected</strong>
             {selected.size < total && !busy && (
-              <button className="btn subtle" onClick={selectAllMatching} disabled={gathering}>
-                {gathering ? "Gathering..." : phone ? `All ${total}` : `Select all ${total}`}
+              <button className="btn subtle" onClick={selectAllMatching} disabled={!matched}>
+                {phone ? `All ${total}` : `Select all ${total}`}
               </button>
             )}
             <span className="spacer" />
@@ -926,7 +868,7 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
         {removing && (
           <RemoveFromAudible
             selected={removing}
-            titles={new Map(items.map((b) => [b.asin, b.title]))}
+            titles={new Map(library?.books.map((b) => [b.asin, b.title]))}
             onClose={() => setRemoving(null)}
             onRemoved={(asins) => {
               const gone = new Set(asins);
@@ -1001,7 +943,8 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
 
         <footer className="statusbar">
           <span className="sb-left">
-            <span>{total === 0 ? "0 books" : total > PAGE_SIZE ? `${first + 1}–${end} of ${total}` : `${total} ${total === 1 ? "book" : "books"}`}</span>
+            {/* as wide as the last page's numbers, so that the pager stays put */}
+            <span className="sb-range" style={total > PAGE_SIZE ? { minWidth: `${`${total}–${total} of ${total}`.length}ch` } : undefined}>{total === 0 ? "0 books" : total > PAGE_SIZE ? `${first + 1}–${end} of ${total}` : `${total} ${total === 1 ? "book" : "books"}`}</span>
             {selected.size > 0 && <span className="muted"> · {selected.size} selected</span>}
             {phone && !selecting && selected.size === 0 && items.length > 0 && (
               <button className="linklike sb-select" onClick={() => setSelecting(true)}>

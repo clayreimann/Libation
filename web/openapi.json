@@ -541,6 +541,36 @@
         }
       }
     },
+    "/api/library/all": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "The whole library in one response, for a client that filters, sorts and pages by itself: books in no particular order, and podcast parent rows apart. trash=true for the trash. Sends an ETag, and 304 when If-None-Match names it.",
+        "operationId": "getWholeLibrary",
+        "parameters": [
+          {
+            "name": "trash",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WholeLibraryDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/library/asins": {
       "get": {
         "tags": [
@@ -618,6 +648,64 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Downloads these books as csv, xlsx or json, in the order given. trash=true looks them up in the trash. Unknown ASINs are left out. 400 bad format, no asins or over 50000.",
+        "operationId": "exportBooks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ExportRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK",
@@ -4349,7 +4437,6 @@
       },
       "BookDetailDto": {
         "required": [
-          "isAbridged",
           "categoryLadders",
           "audioFileExists",
           "asin",
@@ -4374,17 +4461,14 @@
           "isSpatial",
           "absentFromLastScan",
           "partialDownload",
-          "isPodcastParent"
+          "isPodcastParent",
+          "isAbridged",
+          "isFinished",
+          "allCategories"
         ],
         "type": "object",
         "properties": {
           "description": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
-          "publisher": {
             "type": [
               "null",
               "string"
@@ -4401,16 +4485,6 @@
               "null",
               "string"
             ]
-          },
-          "isAbridged": {
-            "type": "boolean"
-          },
-          "datePublished": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "date-time"
           },
           "categoryLadders": {
             "type": "array",
@@ -4571,6 +4645,31 @@
           },
           "isPodcastParent": {
             "type": "boolean"
+          },
+          "publisher": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "isAbridged": {
+            "type": "boolean"
+          },
+          "datePublished": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "isFinished": {
+            "type": "boolean"
+          },
+          "allCategories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -4598,7 +4697,10 @@
           "isSpatial",
           "absentFromLastScan",
           "partialDownload",
-          "isPodcastParent"
+          "isPodcastParent",
+          "isAbridged",
+          "isFinished",
+          "allCategories"
         ],
         "type": "object",
         "properties": {
@@ -4749,6 +4851,31 @@
           },
           "isPodcastParent": {
             "type": "boolean"
+          },
+          "publisher": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "isAbridged": {
+            "type": "boolean"
+          },
+          "datePublished": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "isFinished": {
+            "type": "boolean"
+          },
+          "allCategories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -5661,6 +5788,32 @@
             ]
           },
           "retryable": {
+            "type": [
+              "null",
+              "boolean"
+            ]
+          }
+        }
+      },
+      "ExportRequest": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "asins": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "trash": {
             "type": [
               "null",
               "boolean"
@@ -7994,6 +8147,27 @@
               "string"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "WholeLibraryDto": {
+        "required": [
+          "books",
+          "parents"
+        ],
+        "type": "object",
+        "properties": {
+          "books": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookDto"
+            }
+          },
+          "parents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookDto"
+            }
           }
         }
       }

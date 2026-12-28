@@ -27,7 +27,7 @@ const book = (over: Partial<Book> = {}): Book => ({
   isSpatial: false,
   absentFromLastScan: false,
   partialDownload: false,
-  isPodcastParent: false,
+  isPodcastParent: false, publisher: null, isAbridged: false, datePublished: null, isFinished: false, allCategories: [],
   ...over,
 });
 

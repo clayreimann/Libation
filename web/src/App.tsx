@@ -21,7 +21,8 @@ import { initialView, reduceView, viewHref, type View } from "./view";
 
 const SIDEBAR_KEY = "libation.sidebar";
 
-const TYPING_MS = 300;
+/** Searching happens in the browser, so there is little to wait for. */
+const TYPING_MS = 80;
 const STATS_MS = 500;
 
 /** Marks history entries whose address says everything about the view, unlike a plain link to a page or scope. */

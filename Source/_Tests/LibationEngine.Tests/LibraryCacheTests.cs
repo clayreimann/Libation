@@ -80,6 +80,34 @@ public class LibraryCacheTests
 	}
 
 	[TestMethod]
+	public async Task Whole_library_lists_parents_apart_and_the_trash_by_itself()
+	{
+		AddBook("B0PARENT001", ContentType.Parent);
+		AddBook("B0TRASHED01");
+		await data.SetTrash("B0TRASHED01", true);
+
+		var library = data.GetWholeLibrary();
+		CollectionAssert.AreEqual(new[] { "B0FIRST0001" }, library.Books.Select(b => b.Asin).ToArray());
+		CollectionAssert.AreEqual(new[] { "B0PARENT001" }, library.Parents.Select(b => b.Asin).ToArray());
+
+		var trash = data.GetWholeLibrary(trash: true);
+		CollectionAssert.AreEqual(new[] { "B0TRASHED01" }, trash.Books.Select(b => b.Asin).ToArray());
+		CollectionAssert.AreEqual(new[] { "B0PARENT001" }, trash.Parents.Select(b => b.Asin).ToArray());
+	}
+
+	[TestMethod]
+	public void Export_keeps_the_given_order_and_skips_unknown_books()
+	{
+		AddBook("B0SECOND002");
+		var path = data.ExportBooks(ExportFormat.Json, ["B0SECOND002", "B0NOSUCH", "B0FIRST0001"]);
+		var text = File.ReadAllText(path);
+		File.Delete(path);
+
+		Assert.IsGreaterThan(0, text.IndexOf("B0SECOND002", StringComparison.Ordinal));
+		Assert.IsGreaterThan(text.IndexOf("B0SECOND002", StringComparison.Ordinal), text.IndexOf("B0FIRST0001", StringComparison.Ordinal));
+	}
+
+	[TestMethod]
 	public void Podcast_parents_are_kept_apart_from_books()
 	{
 		AddBook("B0PARENT001", ContentType.Parent);

@@ -76,7 +76,12 @@ public record BookDto(
 	string? ParentAsin,
 	bool AbsentFromLastScan,
 	bool PartialDownload,
-	bool IsPodcastParent);
+	bool IsPodcastParent,
+	string? Publisher,
+	bool IsAbridged,
+	DateTime? DatePublished,
+	bool IsFinished,
+	IReadOnlyList<string> AllCategories);
 
 /// <summary>A <see cref="BookDto"/> plus the fields too heavy for list payloads.</summary>
 public sealed record BookDetailDto : BookDto
@@ -84,11 +89,8 @@ public sealed record BookDetailDto : BookDto
 	public BookDetailDto(BookDto book) : base(book) { }
 
 	public string? Description { get; init; }
-	public string? Publisher { get; init; }
 	public string? Language { get; init; }
 	public string? Copyright { get; init; }
-	public bool IsAbridged { get; init; }
-	public DateTime? DatePublished { get; init; }
 	public IReadOnlyList<IReadOnlyList<string>> CategoryLadders { get; init; } = [];
 	public bool AudioFileExists { get; init; }
 }
@@ -106,6 +108,12 @@ public sealed record BackupCountsDto(
 	int PdfUnavailable);
 
 public sealed record LibraryPageDto(int Total, int Offset, int Limit, IReadOnlyList<BookDto> Items);
+
+/// <summary>Books has no particular order. Parents are podcast parent rows, listed apart as they are not books.</summary>
+public sealed record WholeLibraryDto(IReadOnlyList<BookDto> Books, IReadOnlyList<BookDto> Parents);
+
+/// <summary>Asins are exported in the order given.</summary>
+public sealed record ExportRequest(string? Format, IReadOnlyList<string>? Asins, bool? Trash = null);
 
 /// <summary>Total counts every match; Asins is capped at 50000.</summary>
 public sealed record LibraryAsinsDto(int Total, IReadOnlyList<string> Asins);

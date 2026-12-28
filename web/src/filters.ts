@@ -7,15 +7,6 @@ export const countQueries = {
   pdf: "HasPDF",
 } as const;
 
-
-export const HIDE_EPISODES = "-Episode";
-
-export function withHideEpisodes(q: string, hide: boolean): string {
-  const t = q.trim();
-  if (!hide) return t;
-  return t ? `(${t}) AND ${HIDE_EPISODES}` : HIDE_EPISODES;
-}
-
 const topDomain: Record<string, string> = {
   us: "com",
   uk: "co.uk",
