@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch } from "react";
 import { api, ApiError, type ExportFormat } from "../api/client";
 import type { Book, LibraryPage as Page, Stats } from "../api/types";
 import { notOk, type BulkSummary } from "../bulk";
@@ -9,14 +9,16 @@ import { groupPodcasts, needsParents, type ParentRow } from "../podcasts";
 import { defaultQuery } from "../quickFilters";
 import type { useQuickFilters } from "../useQuickFilters";
 import { readPref, writePref } from "../prefs";
-import { scopedQuery, scopeLabel, scopes, routeHref, type Scope } from "../route";
+import { scopedQuery, scopeLabel, scopes, routeHref } from "../route";
+import { QueryCache } from "../queryCache";
 import { useMedia } from "../useMedia";
+import { PAGE_SIZE, type View, type ViewAction } from "../view";
 import { Icon } from "./Icon";
 import { QueueMini } from "./QueueMini";
 import { StatusLamp } from "./StatusLamp";
 import { seriesSort } from "../series";
-import { loadSort, saveSort, toggleSort, type SortKey, type SortState } from "../sort";
-import { useLive } from "../live";
+import { saveSort, toggleSort, type SortKey, type SortState } from "../sort";
+import { useLiveStatus } from "../live";
 import { BookDetails, type DetailsSection } from "./BookDetails";
 import { usePlayer } from "./Player";
 import { BulkMenu, type BulkOp } from "./BulkMenu";
@@ -35,7 +37,14 @@ import { convertOutcome } from "../convert";
 import { pushView } from "../progress";
 import { setPreviewBook } from "../templatePreview";
 
-const PAGE_SIZE = 50;
+/** Pages already loaded or preloaded, kept while other pages of the app are open. Any change to the library empties or updates them. */
+const pages = new QueryCache<Page>();
+const podcastParents = new QueryCache<Book[]>(10);
+/** A kept page older than this is shown at once but checked again. */
+const FRESH_MS = 60_000;
+/** Finished downloads come in bursts; a filtered list is re-read once per burst. */
+const SETTLE_MS = 1000;
+
 const exportFormats: { id: ExportFormat; label: string }[] = [
   { id: "csv", label: "CSV" },
   { id: "xlsx", label: "Excel (XLSX)" },
@@ -54,15 +63,6 @@ interface BulkState {
 }
 
 
-function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = window.setTimeout(() => setV(value), ms);
-    return () => window.clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
-
 const INSPECTOR_KEY = "libation.inspector";
 
 type MenuAt = { x: number; y: number };
@@ -76,19 +76,18 @@ const menuAt = (e: React.MouseEvent): MenuAt => {
 };
 
 interface Props {
-  scope: Scope;
-  input: string;
-  setInput: (q: string) => void;
+  view: View;
+  dispatch: Dispatch<ViewAction>;
   qf: ReturnType<typeof useQuickFilters>;
   stats: Stats | null;
   onChanged: () => void;
   onToggleSidebar: () => void;
 }
 
-export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onToggleSidebar }: Props) {
+export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSidebar }: Props) {
   const player = usePlayer();
-  const { onBookEvent, status, setStatus } = useLive();
-  const q = useDebounced(input, 300);
+  const { onBookEvent, status, setStatus, connected } = useLiveStatus();
+  const { scope, input, q, offset, sort: userSort } = view;
   const wide = useMedia("(min-width: 1200px)");
   const phone = useMedia("(max-width: 720px)");
   const [inspector, setInspector] = useState(() => readPref(INSPECTOR_KEY) !== false);
@@ -96,10 +95,9 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
   const [parents, setParents] = useState<Book[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const trash = scope === "trash";
-  const [offset, setOffset] = useState(0);
-  const [page, setPage] = useState<Page | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [shown, setShown] = useState<{ key: string; list: string; page: Page } | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selecting, setSelecting] = useState(false);
@@ -109,12 +107,14 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
   const [hideEpisodes, setHideEpisodes] = useState(false);
   const [removing, setRemoving] = useState<string[] | null>(null);
   const [detail, setDetail] = useState<Book | null>(null);
-  const [userSort, setSort] = useState<SortState | null>(loadSort);
   const [visible, setVisible] = useState<ColumnId[]>(loadVisible);
   const [scanMsg, setScanMsg] = useState<string | null>(null);
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const [detailFocus, setDetailFocus] = useState<{ section: DetailsSection; nonce: number } | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const tableRef = useRef<HTMLDivElement>(null);
+  const settle = useRef<number | undefined>(undefined);
 
   const sort = scope === "series" ? seriesSort : userSort;
   const effectiveQ = withHideEpisodes(scopedQuery(scope, q), hideEpisodes && scope !== "podcasts");
@@ -124,62 +124,109 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
     if (defaultFilterHandled || !qf.saved) return;
     defaultFilterHandled = true;
     const dq = defaultQuery(qf.saved);
-    if (dq && !input) setInput(dq);
+    if (dq && !input) dispatch({ kind: "search", q: dq, step: false });
   }, [qf.saved]); // eslint-disable-line react-hooks/exhaustive-deps
   const show = (id: ColumnId) => visible.includes(id);
 
+  // changes made while another page was open were not followed
   useEffect(() => {
-    setOffset(0);
-    setSelected(new Set());
-  }, [scope]);
+    pages.expire();
+    podcastParents.clear();
+  }, []);
+
+  useEffect(() => setSelected(new Set()), [scope, q]);
+
+  const list = JSON.stringify([effectiveQ, trash, sort?.key, sort?.dir]);
+  const pageKey = (at: number) => `${list}@${at}`;
+  const key = pageKey(offset);
+  const fetchPage = (at: number) => pages.load(pageKey(at), (signal) => api.library({ offset: at, limit: PAGE_SIZE, q: effectiveQ, trash, sort }, signal));
 
   useEffect(() => {
-    const ctl = new AbortController();
-    setLoading(true);
-    api.library({ offset, limit: PAGE_SIZE, q: effectiveQ, trash, sort }, ctl.signal).then(
-      (p) => {
-        setPage(p);
-        setError(null);
-        setLoading(false);
-      },
-      (e: Error) => {
-        if (ctl.signal.aborted) return;
-        setError(e.message);
-        setLoading(false);
-      },
-    );
-    return () => ctl.abort();
-  }, [offset, effectiveQ, trash, sort?.key, sort?.dir, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+    let live = true;
+    const show = (page: Page) => {
+      setShown({ key, list, page });
+      setFailure(null);
+      if (page.items.length === 0 && page.total > 0) {
+        // the last page emptied, by a download leaving "Not downloaded" for example
+        dispatch({ kind: "offset", offset: Math.floor((page.total - 1) / PAGE_SIZE) * PAGE_SIZE, step: false });
+      } else if (offset + PAGE_SIZE < page.total && !pages.peek(pageKey(offset + PAGE_SIZE))) {
+        fetchPage(offset + PAGE_SIZE).catch(() => undefined);
+      }
+    };
+    pages.abortExcept((k) => k.startsWith(`${list}@`));
+    const kept = pages.peek(key);
+    if (kept) show(kept);
+    if (!kept || !connected || !pages.isFresh(key, FRESH_MS))
+      fetchPage(offset).then(
+        (p) => live && show(p),
+        (e: Error) => live && setFailure({ key, message: e.message }),
+      );
+    return () => {
+      live = false;
+    };
+  }, [key, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const page = shown?.page ?? null;
+  const error = failure?.key === key ? failure.message : null;
+  const loading = shown?.key !== key && !error;
+
+  const shownKey = shown?.key;
+  useEffect(() => {
+    tableRef.current?.scrollTo({ top: 0 });
+  }, [shownKey]);
 
   const items = page?.items ?? [];
   const hasEpisodes = needsParents(items);
   useEffect(() => {
-    if (!hasEpisodes) {
-      setParents([]);
-      return;
-    }
-    const ctl = new AbortController();
-    api.podcasts({ q: effectiveQ, trash }, ctl.signal).then(setParents, () => undefined);
-    return () => ctl.abort();
+    if (!hasEpisodes) return;
+    let live = true;
+    const parentsKey = JSON.stringify([effectiveQ, trash]);
+    const kept = podcastParents.peek(parentsKey);
+    if (kept) setParents(kept);
+    else podcastParents.load(parentsKey, (signal) => api.podcasts({ q: effectiveQ, trash }, signal)).then((p) => live && setParents(p), () => undefined);
+    return () => {
+      live = false;
+    };
   }, [hasEpisodes, effectiveQ, trash, reload]);
 
-  const bump = () => {
+  /** Re-reads the list in place, without the loading state. */
+  const refresh = useCallback(() => {
+    window.clearTimeout(settle.current);
+    pages.clear();
+    podcastParents.clear();
     setReload((n) => n + 1);
+  }, []);
+  useEffect(() => () => window.clearTimeout(settle.current), []);
+
+  const bump = () => {
+    refresh();
     onChanged();
   };
 
-  const patchRow = (b: Book) => {
+  /** Puts one changed book in every kept page. A filter or sort may now place it elsewhere, so then the list is re-read too. */
+  const applyBook = (b: Book, listIn: number) => {
+    const patch = (p: Page): Page => (p.items.some((i) => i.asin === b.asin) ? { ...p, items: p.items.map((i) => (i.asin === b.asin ? b : i)) } : p);
+    pages.update(patch);
+    setShown((s) => s && { ...s, page: patch(s.page) });
     setDetail((d) => (d?.asin === b.asin ? b : d));
-    setPage((p) => (p ? { ...p, items: p.items.map((i) => (i.asin === b.asin ? b : i)) } : p));
-    bump();
+    if (!effectiveQ && !trash && sort?.key !== "status" && sort?.key !== "lastDownload") return;
+    window.clearTimeout(settle.current);
+    settle.current = window.setTimeout(refresh, listIn);
   };
 
-  useEffect(() => onBookEvent(() => setReload((n) => n + 1)), [onBookEvent]);
-
-  const resetView = () => {
-    setOffset(0);
-    setSelected(new Set());
+  const patchRow = (b: Book) => {
+    applyBook(b, 0);
+    onChanged();
   };
+
+  const onEvent = useRef<(asin?: string) => void>(() => undefined);
+  onEvent.current = (asin) => {
+    if (!asin) return refresh();
+    api.getBook(asin).then((b) => applyBook(b, SETTLE_MS), refresh);
+  };
+  useEffect(() => onBookEvent((asin) => onEvent.current(asin)), [onBookEvent]);
+
+  const setOffset = (at: number) => dispatch({ kind: "offset", offset: at });
 
   const rows = groupPodcasts(items, parents);
   const total = page?.total ?? 0;
@@ -224,9 +271,9 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
     });
     setBulk({ label, done: asins.length, total: asins.length, running: false, summary, okWord });
     setSelected(new Set(notOk(summary)));
-    setReload((n) => n + 1);
+    refresh();
     onChanged();
-  }, [onChanged]);
+  }, [onChanged, refresh]);
 
   const runBulkOp = (op: BulkOp) => {
     const asins = [...selected];
@@ -316,16 +363,12 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
     }
   };
 
-  const setInputQuery = (next: string) => {
-    setInput(next);
-    resetView();
-  };
+  const setInputQuery = (next: string) => dispatch({ kind: "search", q: next });
 
   const sortBy = (key: SortKey) => {
     const next = toggleSort(sort, key);
-    setSort(next);
+    dispatch({ kind: "sort", sort: next });
     saveSort(next);
-    setOffset(0);
   };
 
   const toggleCol = (id: ColumnId) => {
@@ -335,15 +378,12 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
   };
 
   const showSeries = (id: string, next: SortState = seriesSort) => {
-    if (scope !== "all") window.location.hash = routeHref({ scope: "all" });
-    setInput(seriesQuery(id));
-    setSort(next);
-    resetView();
+    dispatch({ kind: "search", q: seriesQuery(id), scope: "all", sort: next });
   };
 
   const pickSyntax = (text: string) => {
-    setInput(`${input.trim()} ${text}`.trim());
-    resetView();
+    dispatch({ kind: "type", text: `${input.trim()} ${text}`.trim() });
+    searchRef.current?.focus();
   };
 
   const rowAction = async (label: string, fn: () => Promise<unknown>) => {
@@ -363,12 +403,14 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
     });
 
   const busy = bulk?.running === true;
-  const end = Math.min(offset + PAGE_SIZE, total);
+  const first = page?.offset ?? 0;
+  const end = Math.min(first + PAGE_SIZE, total);
   const colSpan = visible.length + 5;
   const showChecks = !phone || selecting || selected.size > 0;
 
   const open = (b: Book) => {
     setDetail(b);
+    setCursor(b.asin);
     setInspectorTab("details");
     setDetailFocus(null);
   };
@@ -532,7 +574,8 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
     return (
       <tr
         key={b.asin}
-        className={`bookrow clickable ${nested ? "episode" : ""} ${isSel ? "selected" : ""} ${detail?.asin === b.asin ? "focused" : ""} ${b.absentFromLastScan ? "absent" : ""}`}
+        data-asin={b.asin}
+        className={`bookrow clickable ${cursor === b.asin ? "cursor" : ""} ${nested ? "episode" : ""} ${isSel ? "selected" : ""} ${detail?.asin === b.asin ? "focused" : ""} ${b.absentFromLastScan ? "absent" : ""}`}
         onClick={() => (phone && selecting ? toggle(b.asin) : open(b))}
         onContextMenu={(e) => onRowContext(e, (at) => setMenu({ kind: "book", book: b, at }))}
       >
@@ -645,6 +688,43 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
     body.push(r.kind === "book" ? bookRow(r.book) : parentRows(r));
   }
 
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  onKey.current = (e) => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || menu || !(e.target instanceof Element)) return;
+    if (e.target.closest("input:not([type=checkbox]), textarea, select, audio, [contenteditable], .popover, [role=menu], [role=dialog]")) return;
+    if (e.key === "/") {
+      e.preventDefault();
+      searchRef.current?.focus();
+      searchRef.current?.select();
+      return;
+    }
+    // a book open over the list has the keyboard
+    if (detail && !panel) return;
+    const books = rows.flatMap((r) => (r.kind === "book" ? [r.book] : expanded.has(r.parent.asin) ? r.episodes : []));
+    const at = books.findIndex((b) => b.asin === cursor);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const next = at < 0 ? books[0] : books[at + (e.key === "ArrowDown" ? 1 : -1)];
+      e.preventDefault();
+      if (!next) return;
+      setCursor(next.asin);
+      if (panel && detail) open(next);
+      tableRef.current?.querySelector(`tr[data-asin="${CSS.escape(next.asin)}"]`)?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const book = books[at];
+    if (!book || e.target.closest("button, a, input")) return;
+    if (e.key === "Enter") open(book);
+    else if (e.key === " " && !busy) {
+      e.preventDefault();
+      toggle(book.asin);
+    }
+  };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => onKey.current(e);
+    document.addEventListener("keydown", on);
+    return () => document.removeEventListener("keydown", on);
+  }, []);
+
   const notLiberated = stats?.notLiberated ?? 0;
   const searchPlaceholder = phone ? "Search books" : "Search title, author, narrator…  try author:austen";
 
@@ -659,7 +739,8 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
               disabled={scope === "podcasts"}
               onChange={(e) => {
                 setHideEpisodes(e.target.checked);
-                resetView();
+                dispatch({ kind: "offset", offset: 0, step: false });
+                setSelected(new Set());
               }}
             />
             Hide podcast episodes
@@ -718,10 +799,7 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
       onClose={() => setDetail(null)}
       onSearch={(next, nextSort) => {
         if (!panel) setDetail(null);
-        if (scope !== "all") window.location.hash = routeHref({ scope: "all" });
-        setInput(next);
-        if (nextSort) setSort(nextSort);
-        resetView();
+        dispatch({ kind: "search", q: next, scope: "all", sort: nextSort });
       }}
     />
   );
@@ -740,10 +818,14 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
               type="search"
               placeholder={searchPlaceholder}
               value={input}
-              onChange={(e) => {
-                setInput(e.target.value);
-                resetView();
+              ref={searchRef}
+              onChange={(e) => dispatch({ kind: "type", text: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") dispatch({ kind: "typed" });
+                // with text in it, the browser clears the box
+                if (e.key === "Escape" && !input) e.currentTarget.blur();
               }}
+              title="Search (press /)"
               aria-label="Search library"
             />
             {input && (
@@ -879,7 +961,8 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
           </div>
         )}
 
-        <div className="tablewrap" aria-busy={loading}>
+        {loading && <div className="loadbar" role="progressbar" aria-label="Loading books" />}
+        <div className={`tablewrap ${loading ? "loading" : ""}`} aria-busy={loading} ref={tableRef}>
           <table className="books">
             <thead>
               <tr>
@@ -918,7 +1001,7 @@ export function LibraryPage({ scope, input, setInput, qf, stats, onChanged, onTo
 
         <footer className="statusbar">
           <span className="sb-left">
-            <span>{total === 0 ? "0 books" : total > PAGE_SIZE ? `${offset + 1}–${end} of ${total}` : `${total} ${total === 1 ? "book" : "books"}`}</span>
+            <span>{total === 0 ? "0 books" : total > PAGE_SIZE ? `${first + 1}–${end} of ${total}` : `${total} ${total === 1 ? "book" : "books"}`}</span>
             {selected.size > 0 && <span className="muted"> · {selected.size} selected</span>}
             {phone && !selecting && selected.size === 0 && items.length > 0 && (
               <button className="linklike sb-select" onClick={() => setSelecting(true)}>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api } from "./api/client";
 import type { Stats } from "./api/types";
 import { AccountsPage } from "./components/AccountsPage";
@@ -9,20 +9,35 @@ import { QueuePage } from "./components/QueuePage";
 import { SettingsPage } from "./components/SettingsPage";
 import { StatusPage } from "./components/StatusPage";
 import { Sidebar } from "./components/Sidebar";
-import { useLive } from "./live";
+import { SignInBanner } from "./components/SignInBanner";
+import { TabBar } from "./components/TabBar";
+import { useLiveStatus } from "./live";
 import { readPref, writePref } from "./prefs";
-import { parseRoute, routeHref, type Route } from "./route";
+import type { Route } from "./route";
+import { takeReturnHash } from "./signin";
+import { loadSort } from "./sort";
 import { useQuickFilters } from "./useQuickFilters";
+import { initialView, reduceView, viewHref, type View } from "./view";
 
 const SIDEBAR_KEY = "libation.sidebar";
+
+const TYPING_MS = 300;
+const STATS_MS = 500;
+
+/** Marks history entries whose address says everything about the view, unlike a plain link to a page or scope. */
+interface EntryState {
+  libation?: true;
+}
+const entryKnown = () => (window.history.state as EntryState | null)?.libation === true;
+
+const openingView: View = initialView(takeReturnHash() ?? window.location.hash, loadSort());
 
 const pageTitles: Record<Route["page"], string> = { library: "Library", queue: "Queue", status: "Status", accounts: "Accounts", settings: "Settings" };
 
 export function App() {
-  const [route, setRoute] = useState<Route>(() => parseRoute(window.location.hash));
-  const { queue, status, onBookEvent } = useLive();
+  const [view, dispatch] = useReducer(reduceView, openingView);
+  const { onBookEvent } = useLiveStatus();
   const qf = useQuickFilters();
-  const [search, setSearch] = useState("");
   const [stats, setStats] = useState<Stats | null>(null);
   const [statsKey, setStatsKey] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(() => readPref(SIDEBAR_KEY) !== false);
@@ -30,15 +45,34 @@ export function App() {
 
   useEffect(() => {
     const onHash = () => {
-      setRoute(parseRoute(window.location.hash));
+      dispatch({ kind: "url", hash: window.location.hash, known: entryKnown() });
       setDrawer(false);
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  useEffect(() => {
+    if (view.input === view.q) return;
+    const t = window.setTimeout(() => dispatch({ kind: "typed" }), TYPING_MS);
+    return () => window.clearTimeout(t);
+  }, [view.input, view.q]);
+
+  const href = viewHref(view);
+  useEffect(() => {
+    if (window.location.hash === href && entryKnown()) return;
+    const state: EntryState = { libation: true };
+    if (view.step && entryKnown() && window.location.hash !== href) window.history.pushState(state, "", href);
+    else window.history.replaceState(state, "", href);
+  }, [href, view.step]);
+
   const refreshStats = useCallback(() => setStatsKey((n) => n + 1), []);
-  useEffect(() => onBookEvent(refreshStats), [onBookEvent, refreshStats]);
+  const statsTimer = useRef<number | undefined>(undefined);
+  const refreshStatsSoon = useCallback(() => {
+    window.clearTimeout(statsTimer.current);
+    statsTimer.current = window.setTimeout(refreshStats, STATS_MS);
+  }, [refreshStats]);
+  useEffect(() => onBookEvent(refreshStatsSoon), [onBookEvent, refreshStatsSoon]);
   useEffect(() => {
     const ctl = new AbortController();
     api.stats(ctl.signal).then(setStats, () => undefined);
@@ -54,77 +88,43 @@ export function App() {
   };
 
   /** Quick filters and queue hand-offs search all books. */
-  const searchAll = (q: string) => {
-    setSearch(q);
-    if (route.page !== "library" || route.scope !== "all") window.location.hash = routeHref({ scope: "all" });
-  };
-
-  const needLogin = status?.accountsNeedingLogin?.length ?? 0;
-  const active = queue.jobs.length + queue.pending.length + (queue.waiting ? 1 : 0);
+  const searchAll = (q: string) => dispatch({ kind: "search", q, scope: "all" });
 
   return (
-    <div className={`app ${sidebarOpen ? "" : "sidebar-closed"} ${drawer ? "drawer-open" : ""} page-${route.page}`}>
+    <div className={`app ${sidebarOpen ? "" : "sidebar-closed"} ${drawer ? "drawer-open" : ""} page-${view.page}`}>
       {drawer && <div className="backdrop side-backdrop" onClick={() => setDrawer(false)} />}
-      <Sidebar route={route} stats={stats} qf={qf} search={search} onApplyFilter={searchAll} onNavigate={() => setDrawer(false)} />
+      <Sidebar route={view} stats={stats} qf={qf} search={view.input} onApplyFilter={searchAll} onNavigate={() => setDrawer(false)} />
       <div className="main-col">
+        <SignInBanner page={view.page} />
         <NeedsLoginBanner />
-        {route.page === "library" && (
+        {view.page === "library" && (
           <LibraryPage
-            scope={route.scope}
-            input={search}
-            setInput={setSearch}
+            view={view}
+            dispatch={dispatch}
             qf={qf}
             stats={stats}
             onChanged={refreshStats}
             onToggleSidebar={toggleSidebar}
           />
         )}
-        {route.page !== "library" && (
+        {view.page !== "library" && (
           <div className="page">
             <header className="page-head">
               <button className="icon-btn show-narrow" onClick={() => setDrawer(true)} aria-label="Show sidebar">
                 <Icon name="menu" />
               </button>
-              <h1>{pageTitles[route.page]}</h1>
+              <h1>{pageTitles[view.page]}</h1>
             </header>
             <div className="page-body">
-              {route.page === "queue" && <QueuePage onSearch={searchAll} />}
-              {route.page === "status" && <StatusPage />}
-              {route.page === "accounts" && <AccountsPage />}
-              {route.page === "settings" && <SettingsPage />}
+              {view.page === "queue" && <QueuePage onSearch={searchAll} />}
+              {view.page === "status" && <StatusPage />}
+              {view.page === "accounts" && <AccountsPage />}
+              {view.page === "settings" && <SettingsPage />}
             </div>
           </div>
         )}
       </div>
-      <nav className="tabbar" aria-label="Sections">
-        <a href={routeHref({ page: "library" })} className={route.page === "library" ? "current" : ""}>
-          <Icon name="library" size={22} />
-          <span>Library</span>
-        </a>
-        <a href={routeHref({ page: "queue" })} className={route.page === "queue" ? "current" : ""}>
-          <span className="tab-icon">
-            <Icon name="queue" size={22} />
-            {active > 0 && <span className="tab-badge">{active}</span>}
-            {active === 0 && queue.stats.errors > 0 && <span className="tab-badge bad">!</span>}
-          </span>
-          <span>Queue</span>
-        </a>
-        <a href={routeHref({ page: "status" })} className={route.page === "status" ? "current" : ""}>
-          <Icon name="pulse" size={22} />
-          <span>Status</span>
-        </a>
-        <a href={routeHref({ page: "accounts" })} className={route.page === "accounts" ? "current" : ""}>
-          <span className="tab-icon">
-            <Icon name="account" size={22} />
-            {needLogin > 0 && <span className="tab-badge bad">!</span>}
-          </span>
-          <span>Accounts</span>
-        </a>
-        <a href={routeHref({ page: "settings" })} className={route.page === "settings" ? "current" : ""}>
-          <Icon name="gear" size={22} />
-          <span>Settings</span>
-        </a>
-      </nav>
+      <TabBar page={view.page} />
     </div>
   );
 }

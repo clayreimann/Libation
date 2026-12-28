@@ -84,9 +84,12 @@ public static class PictureStorage
 		return getPath(def);
 	}
 
+	/// <summary>One lock per picture, so slow downloads of different pictures do not wait for each other.</summary>
+	private static ConcurrentDictionary<PictureDefinition, object> pictureLocks { get; } = new();
+
 	public static byte[] GetPictureSynchronously(PictureDefinition def, CancellationToken cancellationToken = default)
 	{
-		lock (cacheLocker)
+		lock (pictureLocks.GetOrAdd(def, _ => new object()))
 		{
 			var path = getPath(def);
 
@@ -94,16 +97,19 @@ public static class PictureStorage
 			// successful download (or a CDN that omits Content-Length) is not blocked by a stale placeholder.
 			if (File.Exists(path))
 			{
-				cache[def] = File.ReadAllBytes(path);
-				return cache[def];
+				var saved = File.ReadAllBytes(path);
+				lock (cacheLocker)
+					cache[def] = saved;
+				return saved;
 			}
 
-			if (cache.ContainsKey(def))
+			lock (cacheLocker)
 				cache.Remove(def);
 
 			var bytes = downloadBytes(def, cancellationToken);
 			if (File.Exists(path))
-				cache[def] = bytes;
+				lock (cacheLocker)
+					cache[def] = bytes;
 			return bytes;
 		}
 	}
@@ -174,8 +180,11 @@ public static class PictureStorage
 					return GetDefaultImage(def.Size);
 			}
 
+			// moved into place whole, because other threads read the file as soon as it exists
 			var path = getPath(def);
-			File.WriteAllBytes(path, bytes);
+			var partial = $"{path}.{Guid.NewGuid():N}.tmp";
+			File.WriteAllBytes(partial, bytes);
+			File.Move(partial, path, overwrite: true);
 
 			return bytes;
 		}

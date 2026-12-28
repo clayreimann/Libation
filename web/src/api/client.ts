@@ -1,44 +1,9 @@
+import { request } from "./http";
 import type { SortState } from "../sort";
 import { BULK_MAX, runChunked, type BulkSummary, type ChunkOptions } from "../bulk";
 import type { AutoStatus, Activity, ActivityKind, DaemonLog, LogLevel, Account, AudioFile, Chapter, AccountPatch, AbsLibrary, AbsTest, AbsTestRequest, AsinList, BulkResult, Book, BookDetail, CancelJob, DecisionRequest, FinishedJob, JobLog, LibraryPage, LoginStart, Bookmark, BookProgress, ProgressPush, InactiveScan, RemoveFromAudible, LoginStartRequest, MoveTo, QualityApply, QualityScan, QueueJob, RatingRequest, SeriesGroup, QuickFilters, Queue, LocateScan, Settings, SettingsPatch, Stats, Status, TemplatePreview, TemplatePreviewRequest } from "./types";
 
-export interface ApiErrorDetail {
-  code?: string | null;
-  retryable?: boolean | null;
-  fields?: Record<string, string>;
-}
-
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly detail: ApiErrorDetail = {},
-  ) {
-    super(message);
-  }
-}
-
-async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    signal,
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await res.text();
-  let json: unknown;
-  try {
-    json = text ? JSON.parse(text) : undefined;
-  } catch {
-    json = undefined;
-  }
-  if (!res.ok) {
-    const body = json as ({ error?: string } & ApiErrorDetail) | undefined;
-    const message = body?.error ?? (res.status === 401 ? "Unauthorized" : `${res.status} ${res.statusText}`);
-    throw new ApiError(res.status, message, { code: body?.code, retryable: body?.retryable, fields: body?.fields });
-  }
-  return json as T;
-}
+export { ApiError, type ApiErrorDetail } from "./http";
 
 export type ExportFormat = "csv" | "xlsx" | "json";
 export type LiberatedChoice = "liberated" | "notLiberated";

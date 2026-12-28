@@ -23,7 +23,7 @@ export interface Route {
 const pages: readonly Page[] = ["library", "queue", "status", "accounts", "settings"];
 
 export function parseRoute(hash: string): Route {
-  const [first, second] = hash.replace(/^#\/?/, "").split("/");
+  const [first, second] = hash.replace(/^#\/?/, "").replace(/\?.*$/, "").split("/");
   const page = pages.find((p) => p === first) ?? "library";
   const scope = scopes.find((s) => s.id === second)?.id ?? "all";
   return { page, scope: page === "library" ? scope : "all" };

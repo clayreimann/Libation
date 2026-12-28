@@ -15,6 +15,13 @@ npm run gen:api                                      # types from openapi.json
 
 `LIBATION_API_TOKEN` is added to proxied requests in dev when set. Refresh `openapi.json` from `GET /api/openapi.json` when the API changes, then `npm run gen:api`.
 
+## Behaviour worth knowing
+
+- The address holds the scope, search, sort and page, so Back, reload and bookmarks return to the same list.
+- In the library, `/` focuses the search, the up and down arrows move between books, Enter opens one and Space selects it.
+- Visited pages and the next one are kept in memory (`queryCache.ts`). Events from the daemon update or drop them, and a kept page over a minute old is checked again when shown.
+- When an auth proxy's sign-in runs out, `/api` answers with a redirect or a login page instead of JSON (`api/http.ts`). The UI then reloads, which signs in again and returns to the same list. It asks first when the player is open, on Settings or Accounts, while something is being typed, or if it reloaded within the last five minutes.
+
 ## Image
 
 `ghcr.io/clayreimann/libation-web` serves the UI and proxies `/api/` to the daemon on port 8080 (non-root).
