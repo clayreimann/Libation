@@ -281,6 +281,10 @@ th.check input { vertical-align: middle; }
 .job-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
 
 .tablewrap { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--border); }
+.tablewrap.loading table { opacity: 0.5; transition: opacity 0.15s 0.15s; }
+.loadbar { position: relative; height: 0; z-index: 3; }
+.loadbar::after { content: ""; position: absolute; top: 0; left: 0; height: 2px; width: 30%; background: var(--accent); opacity: 0; animation: loadbar 1.1s 0.15s ease-in-out infinite; }
+@keyframes loadbar { from { left: -30%; opacity: 1; } to { left: 100%; opacity: 1; } }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 6px 8px; vertical-align: middle; }
 th { position: sticky; top: 0; z-index: 2; background: var(--bg); font-size: 13px; font-weight: 500; color: var(--text); border-bottom: 1px solid var(--border); white-space: nowrap; height: 36px; }
@@ -293,6 +297,8 @@ tr.clickable { cursor: default; }
 tr.bookrow:hover td { background: var(--hover); }
 tr.selected td { background: var(--accent-soft); }
 tr.focused td, tr.focused:hover td { background: var(--sel); }
+tr.cursor td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+table.books tr.bookrow { scroll-margin-top: 37px; }
 tr.absent td.title-col, tr.absent td.col { opacity: 0.55; }
 td.check, th.check { width: 34px; padding-left: 14px; padding-right: 0; }
 .no-checks td.check, .no-checks th.check { display: none; }

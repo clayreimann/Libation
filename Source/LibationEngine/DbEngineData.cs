@@ -125,7 +125,7 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 			return [];
 
 		var partial = AudibleFileStorage.AaxcExistsSnapshot();
-		var all = trash ? DbContexts.GetDeletedLibraryBooks() : DbContexts.GetLibrary_Flat_NoTracking(includeParents: true);
+		var all = trash ? DbContexts.GetDeletedLibraryBooks() : LibraryCache.Get().WithParents;
 		return all
 			.Where(lb => lb.Book.IsEpisodeParent() && seriesIds.Contains(lb.Book.AudibleProductId))
 			.OrderBy(lb => lb.Book.TitleWithSubtitle, StringComparer.OrdinalIgnoreCase)
@@ -135,17 +135,17 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 	}
 
 	public IReadOnlyList<SeriesGroupDto> GetSeries(string? name = null)
-		=> SeriesView.Group(DbContexts.GetLibrary_Flat_NoTracking())
+		=> SeriesView.Group(LibraryCache.Get().Books)
 			.Where(g => string.IsNullOrWhiteSpace(name) || g.Name.Contains(name.Trim(), StringComparison.OrdinalIgnoreCase))
 			.ToList();
 
 	public SeriesGroupDto? GetSeriesById(string seriesId)
-		=> SeriesView.Group(DbContexts.GetLibrary_Flat_NoTracking())
+		=> SeriesView.Group(LibraryCache.Get().Books)
 			.FirstOrDefault(g => string.Equals(g.SeriesId, seriesId, StringComparison.OrdinalIgnoreCase));
 
 	public IReadOnlyList<BookDto>? GetPodcastEpisodes(string parentAsin, bool trash = false)
 	{
-		var all = trash ? DbContexts.GetDeletedLibraryBooks() : DbContexts.GetLibrary_Flat_NoTracking(includeParents: true);
+		var all = trash ? DbContexts.GetDeletedLibraryBooks() : LibraryCache.Get().WithParents;
 		if (all.FirstOrDefault(lb => lb.Book.IsEpisodeParent() && string.Equals(lb.Book.AudibleProductId, parentAsin, StringComparison.OrdinalIgnoreCase)) is not { } parent)
 			return null;
 
@@ -153,12 +153,12 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 		return SeriesView.EpisodeOrder(all.FindChildren(parent).ToList(), parent.Book.AudibleProductId).Select(lb => ToDto(lb, partial)).ToList();
 	}
 
-	private static List<LibraryBook> Matching(string? query, bool trash)
+	private static IReadOnlyList<LibraryBook> Matching(string? query, bool trash)
 	{
 		var hasQuery = !string.IsNullOrWhiteSpace(query);
 		var books = trash
 			? DbContexts.GetDeletedLibraryBooks().Where(lb => lb.IsDeleted).ToList()
-			: DbContexts.GetLibrary_Flat_NoTracking();
+			: LibraryCache.Get().Books;
 		if (!hasQuery)
 			return books;
 
@@ -166,9 +166,12 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 		return books.Where(lb => hits.Contains(lb.Book.AudibleProductId)).ToList();
 	}
 
+	/// <summary>Loads the library ahead of the first request.</summary>
+	public static void WarmLibrary() => LibraryCache.Warm();
+
 	private static readonly object TrashSearchLock = new();
 
-	private static HashSet<string> SearchTrash(string query, List<LibraryBook> trashed)
+	private static HashSet<string> SearchTrash(string query, IReadOnlyList<LibraryBook> trashed)
 	{
 		lock (TrashSearchLock)
 		{
@@ -226,7 +229,7 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 
 	public BackupCountsDto GetBackupCounts()
 	{
-		var counts = LibraryCommands.GetCounts(requestedBy: "api");
+		var counts = LibraryCommands.GetCounts(LibraryCache.Get().Books, requestedBy: "api");
 		return new(
 			counts.booksFullyBackedUp + counts.booksDownloadedOnly + counts.booksNoProgress + counts.booksError + counts.booksUnavailable,
 			counts.booksFullyBackedUp, counts.booksDownloadedOnly, counts.booksNoProgress, counts.booksError, counts.booksUnavailable,
@@ -234,7 +237,7 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 	}
 
 	public CoverInfo? FindCover(string asin)
-		=> Find(asin) is { } lb ? new(lb.Book.PictureId ?? lb.Book.PictureLarge) : null;
+		=> (LibraryCache.Get().Find(asin) ?? Find(asin)) is { } lb ? new(lb.Book.PictureId ?? lb.Book.PictureLarge) : null;
 
 	public AudioLookup FindAudio(string asin)
 	{
@@ -251,11 +254,22 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 		return new(AudioOutcome.Ok, paths, cue);
 	}
 
+	/// <summary>Each cover load holds a thread for as long as Audible takes, so a page of new covers must not take them all.</summary>
+	private static readonly SemaphoreSlim CoverLoads = new(8);
+
 	public async Task<byte[]?> LoadCover(string pictureId, CoverSize size, CancellationToken ct)
 	{
 		var definition = new PictureDefinition(pictureId, size == CoverSize.Large ? PictureSize._500x500 : PictureSize._80x80);
-		var bytes = await Task.Run(() => PictureStorage.GetPictureSynchronously(definition, ct), ct);
-		return bytes.Length == 0 ? null : bytes;
+		await CoverLoads.WaitAsync(ct);
+		try
+		{
+			var bytes = await Task.Run(() => PictureStorage.GetPictureSynchronously(definition, ct), ct);
+			return bytes.Length == 0 ? null : bytes;
+		}
+		finally
+		{
+			CoverLoads.Release();
+		}
 	}
 
 	public async Task<RatingResult> SetMyRating(string asin, int overall, int performance, int story, CancellationToken ct)
@@ -349,7 +363,7 @@ public sealed class DbEngineData(IAudibleReviews? reviews = null, IAudibleQualit
 	}
 
 	public IReadOnlyList<string> GetAsinsNeedingPdf()
-		=> DbContexts.GetLibrary_Flat_NoTracking().Where(lb => lb.NeedsPdfDownload).Select(lb => lb.Book.AudibleProductId).Distinct().ToList();
+		=> LibraryCache.Get().Books.Where(lb => lb.NeedsPdfDownload).Select(lb => lb.Book.AudibleProductId).Distinct().ToList();
 
 	private static string ApplyTags(string current, TagEdit edit)
 	{

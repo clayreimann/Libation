@@ -83,7 +83,11 @@ public static class LibationDaemon
 		_ = new QueueEventPublisher(queue, scheduler.Events, time);
 		await using var host = options.Once ? null : DaemonHost.Build(options, state, scheduler, queue, data, apiToken, jobs.CreateBookJob, authMonitor, loginSessions, jobs.CreateUploadJob, jobs.CreateConvertJob, jobs.CreateProgressJob, activity, logBuffer, jobs.CreateSplitBookJob, jobs.CreatePdfJob);
 		if (host is not null)
+		{
 			await host.StartAsync(cts.Token);
+			if (options.ApiEnabled && data is null)
+				_ = Task.Run(DbEngineData.WarmLibrary);
+		}
 
 		activity.DaemonStarted(AppScaffolding.LibationScaffolding.BuildVersion?.ToString());
 		var rc = await scheduler.RunAsync(cts.Token);
