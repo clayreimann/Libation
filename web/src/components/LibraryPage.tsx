@@ -943,7 +943,8 @@ export function LibraryPage({ view, dispatch, qf, stats, onChanged, onToggleSide
 
         <footer className="statusbar">
           <span className="sb-left">
-            <span>{total === 0 ? "0 books" : total > PAGE_SIZE ? `${first + 1}–${end} of ${total}` : `${total} ${total === 1 ? "book" : "books"}`}</span>
+            {/* as wide as the last page's numbers, so that the pager stays put */}
+            <span className="sb-range" style={total > PAGE_SIZE ? { minWidth: `${`${total}–${total} of ${total}`.length}ch` } : undefined}>{total === 0 ? "0 books" : total > PAGE_SIZE ? `${first + 1}–${end} of ${total}` : `${total} ${total === 1 ? "book" : "books"}`}</span>
             {selected.size > 0 && <span className="muted"> · {selected.size} selected</span>}
             {phone && !selecting && selected.size === 0 && items.length > 0 && (
               <button className="linklike sb-select" onClick={() => setSelecting(true)}>

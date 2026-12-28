@@ -361,6 +361,7 @@ button.lamp-wrap:hover:not(:disabled) { background: var(--hover); }
 .sb-counts a, .sb-counts span { color: var(--muted); display: inline-flex; align-items: center; gap: 5px; }
 .sb-counts a:hover { color: var(--text); text-decoration: none; }
 .sb-run { white-space: nowrap; }
+.sb-range { display: inline-block; font-variant-numeric: tabular-nums; }
 .pager { display: inline-flex; gap: 2px; }
 .sb-select { margin-left: 8px; }
 
